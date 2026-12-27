@@ -92,6 +92,8 @@ export default function CalendarScreen() {
   const [pickerYear, setPickerYear] = useState(currentMonth.year)
   const [calHeight, setCalHeight] = useState(0)
   const [loading, setLoading] = useState(false)
+  // 날짜 그리드가 실제로 시작하는 y 위치 (헤더·리본·요일 줄 아래) — 로딩 스피너 위치 계산용
+  const [gridTop, setGridTop] = useState(0)
 
   const panelAnim = useRef(new Animated.Value(PANEL_HEIGHT)).current
   const panelOverlay = useRef(new Animated.Value(0)).current
@@ -121,8 +123,10 @@ export default function CalendarScreen() {
 
   const dayH = useMemo(() => {
     if (calHeight === 0) return 60
-    return Math.floor((calHeight - CAL_HEADER_H - CAL_WEEKDAY_H - ribbonH) / 6)
-  }, [calHeight, ribbonH])
+    // 6주가 남는 공간에 딱 맞도록: 잰 그리드 시작 위치가 있으면 그걸 쓰고, 없으면 상수로 추정 (+4 = 요일 줄 marginBottom)
+    const top = gridTop > 0 ? gridTop : CAL_HEADER_H + ribbonH + CAL_WEEKDAY_H + 4
+    return Math.floor((calHeight - top) / 6)
+  }, [calHeight, ribbonH, gridTop])
 
   const circleSize = Math.min(44, dayH - 14)
 
@@ -383,6 +387,7 @@ export default function CalendarScreen() {
 
         {/* 날짜 그리드만 슬라이드 - 이전/현재/다음 달을 나란히 */}
         <Animated.View
+          onLayout={(e: LayoutChangeEvent) => setGridTop(e.nativeEvent.layout.y)}
           style={[styles.slideWrap, { transform: [{ translateX: slideAnim }] }]}
           shouldRasterizeIOS
           renderToHardwareTextureAndroid
@@ -503,7 +508,7 @@ export default function CalendarScreen() {
 
         {/* 로딩 스피너 - 이번 달에 실제로 보이는 주(4/5/6주) 영역의 정중앙에 표시 */}
         {loading && (
-          <View style={[styles.loadingSpinnerWrap, { top: CAL_HEADER_H + ribbonH + CAL_WEEKDAY_H + 4 /* weekdayRow marginBottom */, height: numWeeks * dayH }]}>
+          <View style={[styles.loadingSpinnerWrap, { top: gridTop, height: numWeeks * dayH }]}>
             <ActivityIndicator color={primary} size="small" />
           </View>
         )}
