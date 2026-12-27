@@ -20,6 +20,7 @@ const SCREEN_W = Dimensions.get('window').width
 const SLIDE_W = SCREEN_W - 16  // calWrap paddingHorizontal: 8 per side
 const CAL_HEADER_H = 56
 const CAL_WEEKDAY_H = 34
+const DAY_CELL_PAD_TOP = 6  // 날짜 칸 안에서 숫자 위 여백 (로딩 스피너 위치 계산에도 사용)
 const CAL_RIBBON_H = 36
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토']
@@ -506,9 +507,14 @@ export default function CalendarScreen() {
 
         </Animated.View>
 
-        {/* 로딩 스피너 - 이번 달에 실제로 보이는 주(4/5/6주) 영역의 정중앙에 표시 */}
+        {/* 로딩 스피너 - 눈에 보이는 날짜 숫자들의 정중앙에 표시
+            (숫자는 칸 위쪽에 붙어 있어서(dayCell paddingTop 6) 칸 전체 기준으로 맞추면 아래로 밀려 보인다.
+             첫 줄 숫자 위 ~ 마지막 줄 숫자 아래 범위를 기준으로 잡는다) */}
         {loading && (
-          <View style={[styles.loadingSpinnerWrap, { top: gridTop, height: numWeeks * dayH }]}>
+          <View style={[styles.loadingSpinnerWrap, {
+            top: gridTop + DAY_CELL_PAD_TOP,
+            height: (numWeeks - 1) * dayH + circleSize,
+          }]}>
             <ActivityIndicator color={primary} size="small" />
           </View>
         )}
@@ -664,7 +670,7 @@ const styles = StyleSheet.create({
   },
   weekdayText: { fontFamily: FONT_HEADING, flex: 1, textAlign: 'center', fontSize: 15, color: '#bbb' },
   weekRow: { flexDirection: 'row' },
-  dayCell: { flex: 1, alignItems: 'center', justifyContent: 'flex-start', paddingTop: 6, overflow: 'hidden' },
+  dayCell: { flex: 1, alignItems: 'center', justifyContent: 'flex-start', paddingTop: DAY_CELL_PAD_TOP, overflow: 'hidden' },
   dayCellImg: { borderRadius: 8, margin: 2 },
   imgOverlay: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.38)' },
   imgSelectOverlay: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(255,107,157,0.45)', borderRadius: 8 },
