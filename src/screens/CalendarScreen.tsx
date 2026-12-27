@@ -7,7 +7,7 @@ import {
 import { Image } from 'expo-image'
 import { useRouter, useFocusEffect } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { format } from 'date-fns'
+import { format, differenceInCalendarDays } from 'date-fns'
 import { ko } from 'date-fns/locale'
 import { calendarApi } from '../lib/api'
 import { useCoupleStore, useThemeStore } from '../store'
@@ -144,11 +144,33 @@ export default function CalendarScreen() {
     )
   }, [currentMonth])
 
-  const eventCountByDate = useMemo(() => {
-    const map: Record<string, number> = {}
-    events.forEach(e => { map[e.event_date] = (map[e.event_date] ?? 0) + 1 })
+  // 날짜별 일정 카테고리 목록 (점 색상용)
+  const categoriesByDate = useMemo(() => {
+    const map: Record<string, EventCategory[]> = {}
+    events.forEach(e => { (map[e.event_date] ??= []).push(e.category) })
     return map
   }, [events])
+
+  // 사귄 날 기준 100일 단위·N주년 자동 표시 (현재 달만)
+  const milestonesByDate = useMemo(() => {
+    const map: Record<string, string> = {}
+    if (!couple?.anniversary) return map
+    const [sy, sm, sd] = couple.anniversary.split('-').map(Number)
+    const start = new Date(sy, sm - 1, sd)
+    const daysInMonth = new Date(currentMonth.year, currentMonth.month, 0).getDate()
+    for (let d = 1; d <= daysInMonth; d++) {
+      const date = new Date(currentMonth.year, currentMonth.month - 1, d)
+      const key = `${currentMonth.year}-${pad(currentMonth.month)}-${pad(d)}`
+      const years = currentMonth.year - sy
+      if (years > 0 && currentMonth.month === sm && d === sd) {
+        map[key] = `${years}주년`
+        continue
+      }
+      const n = differenceInCalendarDays(date, start) + 1
+      if (n > 0 && n % 100 === 0) map[key] = `${n}일`
+    }
+    return map
+  }, [couple?.anniversary, currentMonth])
 
   const daysTogether = couple?.anniversary
     ? Math.floor((new Date().getTime() - new Date(couple.anniversary).getTime()) / (1000 * 60 * 60 * 24)) + 1
@@ -395,12 +417,14 @@ export default function CalendarScreen() {
                       const isSelected = !day.otherMonth && day.dateString === selected
                       const isToday = !day.otherMonth && day.dateString === today
                       const isSelectedToday = isSelected && isToday
-                      const eventCount = !day.otherMonth ? (eventCountByDate[day.dateString] ?? 0) : 0
-                      const hasEvent = eventCount > 0
+                      const dayCats = !day.otherMonth ? (categoriesByDate[day.dateString] ?? []) : []
+                      const hasEvent = dayCats.length > 0
                       const imgUrl = !day.otherMonth ? imagesByDate[day.dateString] : undefined
                       const hasImg = !!imgUrl
                       const dayIcon = !day.otherMonth ? iconsByDate[day.dateString] : undefined
+                      const milestone = !day.otherMonth ? milestonesByDate[day.dateString] : undefined
                       const numColor = isSelected ? '#fff' : isToday ? primary
+                        : milestone ? deep
                         : di === 0 && !day.otherMonth ? deep : di === 6 && !day.otherMonth ? primary
                         : day.otherMonth ? '#ddd' : '#3D2C3B'
                       return (
@@ -411,6 +435,7 @@ export default function CalendarScreen() {
                           disabled={day.otherMonth}
                           activeOpacity={0.75}
                         >
+                          <View style={[styles.circleWrap, milestone && { marginBottom: 4 }]}>
                           {isSelectedToday ? (
                             <View style={[styles.todayHalo, { width: circleSize + 6, height: circleSize + 6, borderRadius: (circleSize + 6) / 2, backgroundColor: soft }]}>
                               <View style={[styles.dayCircle, { width: circleSize, height: circleSize, borderRadius: circleSize / 2, backgroundColor: primary }]}>
@@ -422,20 +447,27 @@ export default function CalendarScreen() {
                             </View>
                           ) : (
                             <View style={[styles.dayCircle, { width: circleSize, height: circleSize, borderRadius: circleSize / 2 },
+                              milestone && !isSelected && { backgroundColor: soft },
                               isSelected && { backgroundColor: primary },
                               isToday && !isSelected && { borderWidth: 1.5, borderColor: primary },
                             ]}>
                               <Text style={[styles.dayNum, { color: numColor }]}>{day.day}</Text>
                             </View>
                           )}
+                          {milestone && (
+                            <View style={[styles.milestonePill, { backgroundColor: deep, borderColor: bg }]}>
+                              <Text style={styles.milestoneText} numberOfLines={1}>{milestone}</Text>
+                            </View>
+                          )}
+                          </View>
                           {hasImg && (
                             <Image source={{ uri: imgUrl }} style={styles.dayThumb} contentFit="cover" cachePolicy="memory-disk" />
                           )}
                           {dayIcon && !hasImg && <Text style={styles.dayIcon}>{dayIcon}</Text>}
                           {hasEvent && !hasImg && !dayIcon && (
                             <View style={styles.dotCluster}>
-                              {Array.from({ length: Math.min(eventCount, 3) }).map((_, ci) => (
-                                <View key={ci} style={[styles.clusterDot, { backgroundColor: isSelected ? '#fff' : primary }]} />
+                              {dayCats.slice(0, 3).map((cat, ci) => (
+                                <View key={ci} style={[styles.clusterDot, { backgroundColor: getCategoryTint(cat)?.accent ?? primary }]} />
                               ))}
                             </View>
                           )}
@@ -643,8 +675,15 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center',
   },
   todayBadgeText: { fontSize: 7, lineHeight: 8 },
+  circleWrap: { alignItems: 'center' },
+  milestonePill: {
+    position: 'absolute', bottom: -6,
+    paddingHorizontal: 4, height: 13, borderRadius: 7, borderWidth: 1,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  milestoneText: { fontFamily: FONT_HEADING, fontSize: 8, lineHeight: 10, color: '#fff' },
   dotCluster: { flexDirection: 'row', gap: 2.5, marginTop: 3 },
-  clusterDot: { width: 3.5, height: 3.5, borderRadius: 2 },
+  clusterDot: { width: 4, height: 4, borderRadius: 2 },
   dayIcon: { fontSize: 17, marginTop: 1, lineHeight: 19 },
   dayThumb: {
     marginTop: 6, width: 26, height: 26, borderRadius: 8,

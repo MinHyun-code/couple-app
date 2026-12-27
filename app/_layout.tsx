@@ -4,10 +4,11 @@ import { StatusBar } from 'expo-status-bar'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { useFonts } from 'expo-font'
 import * as Notifications from 'expo-notifications'
+import type { User as SupabaseUser } from '@supabase/supabase-js'
 import { supabase } from '../src/lib/supabase'
 import { useAuthStore, useCoupleStore } from '../src/store'
 import { userApi } from '../src/lib/api'
-import { registerForPushNotificationsAsync, resolveNotificationRoute } from '../src/lib/notifications'
+import { registerForPushNotificationsAsync, resolveNotificationRoute, scheduleMilestoneNotifications } from '../src/lib/notifications'
 
 // 로그인한 유저의 Expo 푸시 토큰을 발급받아 DB에 최신 상태로 저장 (기기/앱 재설치 시 토큰이 바뀔 수 있음)
 async function syncPushToken(userId: string, currentToken?: string | null) {
@@ -15,12 +16,20 @@ async function syncPushToken(userId: string, currentToken?: string | null) {
   if (token && token !== currentToken) {
     try { await userApi.updateProfile(userId, { push_token: token }) } catch {}
   }
+  // 첫 설치 시 알림 권한이 방금 허용됐을 수 있으므로 권한 요청 뒤에 기념일 알림도 다시 예약
+  scheduleMilestoneNotifications(useCoupleStore.getState().couple?.anniversary ?? null)
 }
 
 export default function RootLayout() {
   const { setUser } = useAuthStore()
   const { loadCouple } = useCoupleStore()
   const router = useRouter()
+  const anniversary = useCoupleStore(s => s.couple?.anniversary ?? null)
+
+  // 사귄 날이 설정/변경(상대방 변경 포함, 실시간 구독)되거나 로그아웃되면 기념일 알림 다시 예약
+  useEffect(() => {
+    scheduleMilestoneNotifications(anniversary)
+  }, [anniversary])
 
   useFonts({
     PretendardVariable: require('../assets/fonts/PretendardVariable.ttf'),
@@ -28,14 +37,21 @@ export default function RootLayout() {
   })
 
   useEffect(() => {
+    // 프로필은 가입 트리거(handle_new_user)가 만들지만, 없으면 여기서 보충
+    // 소셜 로그인은 이름이 full_name/name/nickname 중 어디에 올지 제공자마다 다르다
+    const ensureProfile = async (u: SupabaseUser) => {
+      const profile = await userApi.getProfile(u.id)
+      if (profile) return profile
+      if (!u.email) throw new Error('email required')
+      const m = u.user_metadata ?? {}
+      const name = ((m.full_name ?? m.name ?? m.nickname) as string | undefined) || null
+      return userApi.createProfile(u.id, u.email, name)
+    }
+
     supabase.auth.getSession().then(async ({ data: { session } }) => {
       if (session?.user) {
         try {
-          let profile = await userApi.getProfile(session.user.id)
-          if (!profile) {
-            const name = (session.user.user_metadata?.full_name as string | undefined) ?? null
-            profile = await userApi.createProfile(session.user.id, session.user.email!, name)
-          }
+          const profile = await ensureProfile(session.user)
           setUser(profile)
           await loadCouple(session.user.id)
           syncPushToken(profile.id, profile.push_token)
@@ -54,11 +70,7 @@ export default function RootLayout() {
       }
       if (event === 'SIGNED_IN' && session?.user) {
         try {
-          let profile = await userApi.getProfile(session.user.id)
-          if (!profile) {
-            const name = (session.user.user_metadata?.full_name as string | undefined) ?? null
-            profile = await userApi.createProfile(session.user.id, session.user.email!, name)
-          }
+          const profile = await ensureProfile(session.user)
           setUser(profile)
           await loadCouple(session.user.id)
           syncPushToken(profile.id, profile.push_token)

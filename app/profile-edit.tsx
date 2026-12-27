@@ -7,8 +7,9 @@ import { Image } from 'expo-image'
 import { useRouter } from 'expo-router'
 import * as ImagePicker from 'expo-image-picker'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { useAuthStore, useThemeStore } from '../src/store'
-import { userApi } from '../src/lib/api'
+import { useAuthStore, useCoupleStore, useThemeStore } from '../src/store'
+import { authApi, userApi } from '../src/lib/api'
+import { syncWidgetData } from '../src/lib/widgetSync'
 import { FONT_HEADING, THEMES } from '../src/theme'
 
 const TOP_PAD = Platform.OS === 'ios' ? 56 : (StatusBar.currentHeight ?? 0) + 12
@@ -22,6 +23,7 @@ export default function ProfileEditScreen() {
   const [avatarUri, setAvatarUri] = useState<string | null>(user?.avatar_url ?? null)
   const [saving, setSaving] = useState(false)
   const [uploadingPhoto, setUploadingPhoto] = useState(false)
+  const [deleting, setDeleting] = useState(false)
 
   const handlePickPhoto = async () => {
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync()
@@ -69,6 +71,41 @@ export default function ProfileEditScreen() {
       { text: '취소' },
       { text: '로그아웃', style: 'destructive', onPress: async () => { await signOut(); router.replace('/login') } }
     ])
+  }
+
+  // 계정 삭제 (App Store 심사 5.1.1(v)) — 두 번 확인한 뒤 서버에서 전부 지운다
+  const handleDeleteAccount = () => {
+    Alert.alert(
+      '계정 삭제',
+      '계정을 삭제하면 커플 연결이 끊기고, 함께 쓰던 일정·사진·버킷리스트·채팅이 모두 영구 삭제돼요. 상대방도 더 이상 볼 수 없어요.\n\n삭제한 데이터는 되돌릴 수 없어요.',
+      [
+        { text: '취소', style: 'cancel' },
+        {
+          text: '계속', style: 'destructive', onPress: () => {
+            Alert.alert('정말 삭제할까요?', '이 작업은 되돌릴 수 없어요.', [
+              { text: '취소', style: 'cancel' },
+              { text: '계정 삭제', style: 'destructive', onPress: deleteAccount },
+            ])
+          },
+        },
+      ]
+    )
+  }
+
+  const deleteAccount = async () => {
+    setDeleting(true)
+    try {
+      await authApi.deleteAccount()
+      useCoupleStore.getState().reset()
+      useAuthStore.setState({ user: null, isAuthenticated: false })
+      await syncWidgetData(null).catch(() => {})
+      router.replace('/login')
+      Alert.alert('계정 삭제 완료', '그동안 우리의 날을 이용해주셔서 고마워요.')
+    } catch (e: any) {
+      Alert.alert('삭제 실패', e.message)
+    } finally {
+      setDeleting(false)
+    }
   }
 
   const initials = (user?.display_name?.trim() || user?.email || '?')[0].toUpperCase()
@@ -128,6 +165,11 @@ export default function ProfileEditScreen() {
         <TouchableOpacity style={styles.signOutBtn} onPress={handleSignOut}>
           <Text style={styles.signOutText}>로그아웃</Text>
         </TouchableOpacity>
+        <TouchableOpacity style={styles.deleteBtn} onPress={handleDeleteAccount} disabled={deleting}>
+          {deleting
+            ? <ActivityIndicator color="#bbb" size="small" />
+            : <Text style={styles.deleteText}>계정 삭제</Text>}
+        </TouchableOpacity>
       </View>
     </View>
   )
@@ -168,4 +210,6 @@ const styles = StyleSheet.create({
     padding: 15, borderRadius: 16, backgroundColor: '#FFF0EE', alignItems: 'center',
   },
   signOutText: { fontFamily: FONT_HEADING, color: '#E0637A', fontWeight: '700', fontSize: 14 },
+  deleteBtn: { alignSelf: 'center', paddingVertical: 14, paddingHorizontal: 20, marginTop: 4, minHeight: 44 },
+  deleteText: { fontFamily: FONT_HEADING, color: '#bbb', fontSize: 13, textDecorationLine: 'underline' },
 })

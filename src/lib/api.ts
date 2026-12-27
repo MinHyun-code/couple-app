@@ -30,6 +30,19 @@ export const authApi = {
     if (error) throw error
   },
 
+  // 계정 삭제: Edge Function(delete-account)이 커플 공간·사진·계정을 모두 지운다
+  deleteAccount: async () => {
+    const { data, error } = await supabase.functions.invoke('delete-account', { method: 'POST' })
+    if (error) {
+      // 함수가 돌려준 한국어 메시지가 있으면 그걸 보여준다
+      const body = await (error as any).context?.json?.().catch(() => null)
+      throw new Error(body?.error ?? '계정 삭제에 실패했어요. 잠시 후 다시 시도해주세요.')
+    }
+    if (!data?.ok) throw new Error(data?.error ?? '계정 삭제에 실패했어요.')
+    // 서버에서 계정이 지워졌으니 기기에 남은 세션만 정리 (서버 호출이 실패해도 무시)
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
+  },
+
   getSession: async () => {
     const { data } = await supabase.auth.getSession()
     return data.session
@@ -170,6 +183,16 @@ export const coupleApi = {
 // ============================================================
 // CALENDAR
 // ============================================================
+
+// 일정에 딸린 사진을 사용자가 정한 순서(sort_order, 같으면 올린 순서)로 정렬
+// 캘린더 날짜 칸 썸네일은 첫 번째 사진을 쓰므로 "대표 사진"이 됨
+const sortEventMedia = <T extends { media?: EventMedia[] }>(event: T): T => ({
+  ...event,
+  media: event.media
+    ? [...event.media].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.created_at.localeCompare(b.created_at))
+    : event.media,
+})
+
 export const calendarApi = {
   // 월별 일정 조회
   getByMonth: async (coupleId: string, year: number, month: number): Promise<CalendarEvent[]> => {
@@ -211,7 +234,9 @@ export const calendarApi = {
       })
       .filter((e): e is CalendarEvent => e !== null)
 
-    return [...(data ?? []), ...virtualEvents].sort((a, b) => a.event_date.localeCompare(b.event_date))
+    return [...(data ?? []), ...virtualEvents]
+      .map(sortEventMedia)
+      .sort((a, b) => a.event_date.localeCompare(b.event_date))
   },
 
   // 단일 일정 조회 (미디어 + 연결된 버킷리스트 포함)
@@ -222,7 +247,7 @@ export const calendarApi = {
       .eq('id', eventId)
       .single()
     if (error) throw error
-    return data
+    return sortEventMedia(data)
   },
 
   // 지역이 설정된 모든 일정 조회 (지도용)
@@ -488,7 +513,22 @@ export const mediaApi = {
     if (error) throw error
   },
 
-  uploadImage: async (eventId: string, userId: string, uri: string): Promise<EventMedia> => {
+  // 사진 순서 저장: 배열 순서대로 sort_order = 0, 1, 2 ...
+  // RLS UPDATE 정책(010 마이그레이션)이 없으면 에러 없이 0건 수정되므로 직접 확인
+  updateOrder: async (mediaIds: string[]) => {
+    const results = await Promise.all(
+      mediaIds.map((id, idx) =>
+        supabase.from('event_media').update({ sort_order: idx }).eq('id', id).select('id')
+      )
+    )
+    const failed = results.find(r => r.error)
+    if (failed?.error) throw failed.error
+    if (results.some(r => (r.data ?? []).length === 0)) {
+      throw new Error('사진 순서를 저장하지 못했어요. Supabase에 010_event_media_sort_order.sql을 실행했는지 확인해주세요.')
+    }
+  },
+
+  uploadImage: async (eventId: string, userId: string, uri: string, sortOrder = 0): Promise<EventMedia> => {
     const uniqueId = `${Date.now()}_${Math.random().toString(36).slice(2)}`
     const mainName = `${eventId}/${uniqueId}.jpg`
     const thumbName = `${eventId}/${uniqueId}_thumb.jpg`
@@ -520,7 +560,7 @@ export const mediaApi = {
 
     const { data, error } = await supabase
       .from('event_media')
-      .insert({ event_id: eventId, added_by: userId, media_type: 'image', url: publicUrl, thumbnail_url: thumbUrl, title: null, platform: null, sort_order: 0 })
+      .insert({ event_id: eventId, added_by: userId, media_type: 'image', url: publicUrl, thumbnail_url: thumbUrl, title: null, platform: null, sort_order: sortOrder })
       .select()
       .single()
     if (error) throw new Error(`미디어 저장 실패: ${error.message}`)

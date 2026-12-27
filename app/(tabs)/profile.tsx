@@ -115,6 +115,12 @@ export default function ProfileScreen() {
         <Text style={styles.menuChevron}>›</Text>
       </TouchableOpacity>
 
+      {/* 로그인 연결 관리 (Apple·카카오·네이버·구글) */}
+      <TouchableOpacity style={styles.menuBtn} onPress={() => router.push('/login-methods' as any)}>
+        <Text style={styles.menuBtnText}>로그인 연결 관리</Text>
+        <Text style={styles.menuChevron}>›</Text>
+      </TouchableOpacity>
+
       {/* 커플 설정 (커플 연동됐을 때만) */}
       {couple && (
         <TouchableOpacity style={styles.menuBtn} onPress={() => router.push('/couple-settings' as any)}>
@@ -122,6 +128,12 @@ export default function ProfileScreen() {
           <Text style={styles.menuChevron}>›</Text>
         </TouchableOpacity>
       )}
+
+      {/* 개인정보처리방침 */}
+      <TouchableOpacity style={styles.menuBtn} onPress={() => router.push('/privacy' as any)}>
+        <Text style={styles.menuBtnText}>개인정보처리방침</Text>
+        <Text style={styles.menuChevron}>›</Text>
+      </TouchableOpacity>
 
     </ScrollView>
   )

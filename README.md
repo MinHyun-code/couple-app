@@ -18,10 +18,14 @@
 ### 인증 / 계정
 | 기능 | 상태 | 위치 |
 |---|---|---|
-| 이메일 회원가입·로그인 (Supabase Auth) | ✅ | `src/screens/LoginScreen.tsx`, `authApi` |
+| 이메일 회원가입·로그인 (Supabase Auth) | ✅ 기존 계정용으로만 남김 ("기존 이메일 계정으로 로그인" 펼치기). 두 사람 모두 소셜 연결 후 제거 예정 | `src/screens/LoginScreen.tsx`, `authApi` |
 | 세션 유지 (AsyncStorage) / 로그인 상태에 따라 자동 이동 | ✅ | `app/_layout.tsx`, `app/index.tsx` |
 | 프로필 편집 (이름, 아바타 사진 업로드·400px 압축) / 로그아웃 | ✅ | `app/profile-edit.tsx`, `userApi.uploadAvatar` |
-| 소셜 로그인 (구글/카카오 등) | ⏳ 확인 필요 — `expo-auth-session`·`expo-web-browser`는 설치돼 있지만 코드에서 사용하지 않음 | – |
+| 계정 삭제 (App Store 심사 5.1.1(v)) | ✅ 코드 완료 / ⏳ Edge Function 배포 필요 (4-6) — 내 정보 > 계정 삭제(두 번 확인). 내가 속한 커플 공간 전체(일정·사진·버킷리스트·채팅·캐릭터)와 Storage 사진, 프로필 사진, 계정을 지움. 상대방 계정은 남고 커플 연결 화면으로 감 | `app/profile-edit.tsx`, `authApi.deleteAccount`, `supabase/functions/delete-account` |
+| 개인정보처리방침 | ✅ 앱 안 화면(로그인 화면 하단·프로필 탭) + App Store Connect용 웹 페이지 `docs/privacy-policy.html` (`npm run privacy:html`로 `src/lib/privacyPolicy.ts`에서 생성) | `app/privacy.tsx`, `src/lib/privacyPolicy.ts` |
+| Apple 로그인 (iOS) | ✅ 코드 완료 / ⏳ Supabase·Apple 설정 필요 (4-6) — App Store 심사 4.8 대응. 웹 창 대신 기기 Apple 로그인 시트(`expo-apple-authentication`) → ID 토큰을 `signInWithIdToken`으로 전달. 로그인 화면 맨 위 공식 버튼, 로그인 연결 관리에서도 연결 가능 | `src/lib/socialAuth.ts`, `LoginScreen.tsx` |
+| 소셜 로그인 (카카오·네이버·구글) | ✅ 코드 완료 / ⏳ 각 개발자 콘솔·Supabase 설정 필요 (4-6) — 시스템 로그인 창(`expo-web-browser`)으로 Supabase OAuth, Expo Go에서도 동작. 네이버는 커스텀 제공자 `custom:naver` + Edge Function `naver-userinfo` | `src/lib/socialAuth.ts`, `LoginScreen.tsx`, `supabase/functions/naver-userinfo` |
+| 통합 로그인 (로그인 연결 관리) | ✅ 이메일이 같으면 Supabase가 자동으로 같은 계정으로 합침. 다르면 프로필 > 로그인 연결 관리에서 [연결] (`linkIdentity`) → 연결된 어느 방법으로든 같은 계정. 방법이 2개 이상이면 해제 가능 | `app/login-methods.tsx` |
 
 ### 커플 연동
 | 기능 | 상태 | 위치 |
@@ -40,9 +44,13 @@
 | 일정 등록/수정/삭제, 카테고리 5종 (`date`/`anniversary`/`travel`/`daily`/`special`) | ✅ | `app/event/[id].tsx` |
 | 기념일: 이모지 아이콘 지정 + **매년 반복** (다른 연도 일정을 현재 연도로 가상 매핑) | ✅ | `calendarApi.getByMonth`, `009_calendar_recurring_icon_idea.sql` |
 | 일정에 사진 여러 장 업로드 (원본 + 200px 썸네일), 캐러셀·확대 보기(아래로 드래그해 닫기) | ✅ | `mediaApi.uploadImage`, `app/event/[id].tsx` |
+| 일정 사진 순서 변경: 등록/수정 화면 4열 그리드에서 길게 눌러 끌기, 첫 사진은 "대표"(캘린더 날짜 칸 썸네일). 저장 버튼 누를 때 반영 | ✅ (DB에 `010` 실행 필요) | `src/components/SortablePhotoGrid.tsx`, `mediaApi.updateOrder`, `010_event_media_sort_order.sql` |
 | 캘린더 날짜 칸에 첫 번째 사진 썸네일 / 기념일 아이콘 표시 | ✅ | `CalendarScreen.tsx` |
+| 일정 점(최대 3개)을 카테고리별 색으로 표시 (데이트=테마색, 기념일=진한 테마색, 여행=민트, 일상=주황, 특별=보라) | ✅ | `CalendarScreen.tsx` (`categoriesByDate`) |
+| 사귄 날 기준 100일 단위(100일·200일…)와 N주년을 날짜 칸에 자동 표시 (연한 원 배경 + 진한 라벨). 일정 등록 없이 `couple.anniversary`로 계산, 주년이 100일 단위보다 우선 | ✅ | `CalendarScreen.tsx` (`milestonesByDate`) |
 | 일정 ↔ 버킷리스트 연결 (`date_idea_id`) | ✅ | `app/event/[id].tsx`, `009_calendar_recurring_icon_idea.sql` |
 | 일정에 지역(시/군/구) 지정 (`region_code`) — 지역 즐겨찾기(기기별) | ✅ | `004_map_region.sql`, `useFavoriteRegionsStore` |
+| 일정 등록/수정 화면: 글쓰기 앱 스타일 (헤더 `<` + 저장, 날짜 줄, 테두리 없는 제목 + 구분선 + 메모 입력, 키보드와 동시에 올라오는 툴바(`useAnimatedKeyboard`) — 버킷리스트/지역/키보드 내리기), 일정 삭제 버튼은 상세(조회) 화면에만. 사진은 4열 그리드(첫 칸 📷+개수, 각 사진 ✕로 삭제, 길게 눌러 끌어서 순서 변경). 상세 화면도 같은 스타일: 헤더 `<`, 날짜 줄 오른쪽 `···`(수정/삭제 — 버튼 바로 아래 뜨는 드롭다운 `MoreMenuPopover`, 삭제는 가운데 확인 카드), 날짜 줄(아이콘·날짜·카테고리·매년 반복·작성자 — 나·상대 모두 별칭 → 이름 → 이메일 앞부분 순으로 "○○ 작성", 프로필 화면과 같은 규칙), 제목 아래 메모(라벨 없음, 없으면 숨김), 버킷리스트·지역 태그, 사진은 둥근 카드 캐러셀(여러 장이면 다음 사진이 살짝 보임, 카드마다 "1/3" 표시) | ✅ | `app/event/[id].tsx` |
 
 ### 버킷리스트 (데이트 목록)
 | 기능 | 상태 | 위치 |
@@ -70,6 +78,7 @@
 | Expo 푸시 토큰 발급 후 `users.push_token`에 저장 | ✅ | `src/lib/notifications.ts`, `007_push_token.sql` |
 | 상대방에게 알림 전송: 새 일정 / 새 버킷리스트 / 새 릴스 / 새 메시지 | ✅ (클라이언트에서 Expo Push API 직접 호출) | `sendPushNotification` |
 | 알림 탭 시 해당 화면으로 이동 (콜드 스타트 포함) | ✅ | `resolveNotificationRoute`, `app/_layout.tsx` |
+| 기념일 알림: 100일 단위(100일·200일…)·N주년 당일 오전 9시. 서버 없이 각 기기에서 로컬 예약(두 사람 모두 수신), 가까운 12개만 예약(iOS 64개 한도). 앱 시작·사귄 날 변경(실시간 반영)·로그아웃 시 재예약/취소, identifier `milestone-날짜`로 중복 방지 | ✅ | `scheduleMilestoneNotifications`, `app/_layout.tsx` |
 
 ### 홈 화면 위젯 (함께한 날 D-day)
 | 기능 | 상태 | 위치 |
@@ -114,7 +123,9 @@ couple-app/
 │   ├── couple-connect.tsx      # → CoupleConnectScreen
 │   ├── couple-settings.tsx     # 커플 설정 (메뉴 표시, 별칭 진입, 기념일, 연동 끊기)
 │   ├── nickname-settings.tsx   # 별칭 설정
-│   ├── profile-edit.tsx        # 내 정보 편집 / 로그아웃
+│   ├── profile-edit.tsx        # 내 정보 편집 / 로그아웃 / 계정 삭제
+│   ├── login-methods.tsx       # 로그인 연결 관리 (Apple·카카오·네이버·구글 연결/해제)
+│   ├── privacy.tsx             # 개인정보처리방침 (로그인 전에도 열림)
 │   ├── event/[id].tsx          # 일정 상세·등록(id=new)·수정, 사진, 반복, 아이콘, 지역, 버킷리스트 연결
 │   ├── media/[eventId].tsx     # → MediaPlayerScreen (현재 진입 경로 없음)
 │   └── (tabs)/
@@ -126,9 +137,12 @@ couple-app/
 │       ├── character.tsx       # 캐릭터 (탭 숨김)
 │       └── profile.tsx         # 프로필 (커플 카드, 초대 코드, 테마, 내 정보/커플 설정 진입)
 ├── src/
+│   ├── components/             # SortablePhotoGrid (일정 사진 길게 눌러 순서 바꾸기)
 │   ├── lib/
 │   │   ├── supabase.ts         # Supabase 클라이언트 (expoConfig.extra에서 URL/키 읽음 — 값은 app.config.js가 env에서 주입)
 │   │   ├── api.ts              # authApi, userApi, coupleApi, calendarApi, dateApi, characterApi, mediaApi, messageApi
+│   │   ├── socialAuth.ts       # 소셜 로그인·계정 연결 (OAuth 창 열기 → 콜백 URL에서 세션 저장, Apple은 네이티브 ID 토큰)
+│   │   ├── privacyPolicy.ts    # 개인정보처리방침 본문 (앱 화면·docs/privacy-policy.html 공용)
 │   │   ├── notifications.ts    # 푸시 권한/토큰, 전송, 알림→라우트 변환
 │   │   └── widgetSync.tsx      # 커플 데이터 변경 시 위젯 데이터 동기화 (Android/iOS)
 │   ├── store/index.ts          # useAuthStore, useCoupleStore(Realtime 구독), useThemeStore, useFavoriteRegionsStore
@@ -136,9 +150,15 @@ couple-app/
 │   ├── data/                   # 한국 시/군/구 SVG path 데이터 + 헬퍼
 │   ├── types/index.ts          # DB 대응 타입
 │   ├── theme.ts                # 폰트 상수, 테마 색상
-│   └── assets/                 # 앱 아이콘, 스플래시
+│   └── assets/                 # app-icon.png(1024 정사각형 앱 아이콘), app-adaptive-icon.png, splash.png (icon.png·adaptive-icon.png는 예전 세로형, 미사용)
+├── docs/privacy-policy.html    # App Store Connect에 넣을 개인정보처리방침 웹 페이지 (생성 파일)
+├── scripts/build-privacy-html.mjs  # privacyPolicy.ts → docs/privacy-policy.html
 ├── assets/fonts/               # Pretendard, D2Coding(미사용), Jalnan2(로컬에만 있음 — git 제외)
-└── supabase/migrations/        # SQL Editor에 순서대로 수동 실행하는 스키마 파일
+└── supabase/
+    ├── migrations/             # SQL Editor에 순서대로 수동 실행하는 스키마 파일
+    └── functions/
+        ├── naver-userinfo/     # 네이버 프로필 → 표준 OIDC userinfo 변환 (Deno Edge Function, tsconfig에서 제외)
+        └── delete-account/     # 계정 삭제 (호출한 본인의 커플 공간·Storage 사진·계정 삭제, service role 사용)
 ```
 
 ### DB 테이블 (Supabase)
@@ -152,9 +172,10 @@ Storage 버킷: `avatars`(프로필 사진), `event-images`(일정 사진) — *
 ### 4-1. Supabase 설정
 1. [supabase.com](https://supabase.com)에서 프로젝트 생성
 2. **SQL Editor**에서 `supabase/migrations/`의 파일을 번호 순서대로 실행
-   - `001_initial_schema.sql` → `002_messages.sql` → `003_menu_settings.sql` → `004_map_region.sql` → `005_date_idea_instagram_link.sql` → `006_date_idea_instagram_link_like.sql` → `007_push_token.sql` → `008_nicknames.sql` → `009_calendar_recurring_icon_idea.sql`
+   - `001_initial_schema.sql` → `002_messages.sql` → `003_menu_settings.sql` → `004_map_region.sql` → `005_date_idea_instagram_link.sql` → `006_date_idea_instagram_link_like.sql` → `007_push_token.sql` → `008_nicknames.sql` → `009_calendar_recurring_icon_idea.sql` → `010_event_media_sort_order.sql`
    - `002b_messages_read_at.sql`은 **예전 버전의 002를 이미 실행한 DB에서만** 실행 (최신 002에는 이미 포함 — 둘 다 실행하면 정책 중복 에러)
    - `009`는 `ADD COLUMN IF NOT EXISTS`라서 컬럼을 이미 수동으로 추가한 운영 DB에서 실행해도 안전 (기존 컬럼 정의는 바뀌지 않음)
+   - `010`은 사진 순서 저장용 UPDATE 정책 + 기존 사진 sort_order 채우기 (여러 번 실행해도 안전). **실행 안 하면 사진 순서 바꾸고 저장할 때 오류 안내가 뜸**
 3. **Storage**에서 `avatars`, `event-images` 버킷을 public으로 생성
 4. **Project Settings > API**에서 Project URL과 anon(publishable) key 확인
 
@@ -209,6 +230,56 @@ eas build --profile production --platform ios --auto-submit   # 빌드 후 App S
 - Apple 쪽 문제로 막힐 수 있음: 계정 잠금(iforgot.apple.com), 개발자 약관 업데이트 미동의(developer.apple.com/account, App Store Connect → 비즈니스에서 동의). EU 판매자(trader) 정보는 EU 배포 시 필요.
 - iOS 배포에는 Apple Developer 계정($99/년) 필요. Android는 `npm run build:android` (현재 사용 안 함)
 - 앱 버전은 EAS 원격 관리(`appVersionSource: remote`, production `autoIncrement`)
+- `eas.json`의 `submit.production.ios.ascAppId`(App Store Connect 앱의 Apple ID)가 있어서 질문 없는 모드(`--non-interactive`)에서도 `--auto-submit`으로 TestFlight 업로드까지 됨
+
+### 4-6. 소셜 로그인 설정 (Apple · 카카오 · 네이버 · 구글) / 계정 삭제 함수
+키·시크릿은 전부 **Supabase 대시보드에만** 넣는다 (저장소가 public이므로 코드·README에 적지 말 것).
+
+**공통 — Supabase**
+1. Authentication > URL Configuration > **Redirect URLs**에 추가: `coupleapp://**`, `exp://**` (Expo Go)
+2. Authentication > Sign In / Providers 설정에서 **Allow manual linking** 켜기 (로그인 연결 관리의 [연결] 버튼)
+3. 아래 각 제공자 콘솔에 등록할 **Callback URL**: `https://<프로젝트 ref>.supabase.co/auth/v1/callback` (네이버는 커스텀 제공자 생성 화면에 표시되는 값을 복사)
+
+**구글** — [Google Cloud Console](https://console.cloud.google.com/apis/credentials)
+1. OAuth 동의 화면 구성 (외부, 앱 이름·지원 이메일) → 테스트 중이면 테스트 사용자에 두 사람 Gmail 추가, 아니면 "앱 게시"
+2. 사용자 인증 정보 > OAuth 클라이언트 ID > **웹 애플리케이션**, 승인된 리디렉션 URI = Supabase Callback URL
+3. Supabase > Providers > **Google** 켜고 Client ID / Client Secret 입력
+
+**카카오** — [Kakao Developers](https://developers.kakao.com)
+1. 애플리케이션 추가 → 앱 키의 **REST API 키**가 Client ID
+2. 카카오 로그인 > 활성화 ON, Redirect URI = Supabase Callback URL
+3. 카카오 로그인 > 보안 > **Client Secret** 생성·활성화
+4. 동의항목: 닉네임·프로필 사진, **카카오계정(이메일)** — 이메일은 비즈앱 전환(개인은 본인인증) 후 설정 가능. 이메일 없이는 가입이 막힘(`users.email`이 NOT NULL)
+5. Supabase > Providers > **Kakao** 켜고 REST API 키 / Client Secret 입력
+
+**네이버** — [NAVER Developers](https://developers.naver.com/apps)
+1. Edge Function 배포: `npx supabase login` → `npx supabase functions deploy naver-userinfo --no-verify-jwt --project-ref <프로젝트 ref>`
+2. 애플리케이션 등록 → 사용 API **네이버 로그인**, 제공 정보: 이메일(필수)·이름·별명·프로필 사진, 환경 **PC 웹** 서비스 URL 아무 값, Callback URL = 아래 3에서 복사한 값
+3. Supabase > Providers > **New Provider (Manual configuration, OAuth2)**
+   - Identifier `custom:naver`, Client ID / Secret = 네이버 애플리케이션 값
+   - Authorization URL `https://nid.naver.com/oauth2.0/authorize`
+   - Token URL `https://nid.naver.com/oauth2.0/token`
+   - UserInfo URL `https://<프로젝트 ref>.supabase.co/functions/v1/naver-userinfo`
+4. 개발 중 상태에서는 네이버 앱의 **멤버관리**에 등록된 아이디만 로그인 가능 (두 사람 아이디 추가) — 검수 요청 전까지
+
+**Apple** (iOS 기기 로그인 시트 방식 — 시크릿 키 필요 없음)
+1. [Apple Developer > Identifiers](https://developer.apple.com/account/resources/identifiers/list) > `com.together.ourdays` > **Sign in with Apple** 체크 후 저장 (EAS가 빌드 때 자동으로 켜주기도 함 — `app.json`의 `ios.usesAppleSignIn`)
+2. Supabase > Providers > **Apple** 켜고 **Client IDs**에 `com.together.ourdays` 입력 (Expo Go로 테스트하려면 쉼표로 `host.exp.Exponent`도 추가). Secret Key는 비워도 됨 (웹 OAuth 방식에서만 필요)
+3. Apple은 이름을 **처음 로그인할 때 한 번만** 보내준다 → 그때 `full_name` 메타데이터로 저장. 사용자가 "나의 이메일 가리기"를 고르면 `@privaterelay.appleid.com` 중계 주소가 이메일이 됨 (다른 소셜 계정과 자동으로 합쳐지지 않으니 로그인 연결 관리에서 연결)
+
+**계정 삭제 함수**: `npx supabase functions deploy delete-account --project-ref <프로젝트 ref>` (`--no-verify-jwt` 붙이지 말 것 — 로그인한 사용자 JWT로 본인 확인). 배포 안 하면 앱의 계정 삭제 버튼이 실패함
+
+**통합 로그인 동작**: 이메일이 같으면 Supabase가 자동으로 같은 계정으로 합친다 (단 검증된 이메일만 — 네이버는 `@naver.com` 주소만 검증됨으로 보냄). 이메일이 다르면 기존 방법으로 로그인한 뒤 프로필 > **로그인 연결 관리**에서 [연결]. 연결 안 하고 다른 방법으로 로그인하면 커플 데이터가 없는 새 계정이 생김.
+
+### 4-7. App Store 출시 (심사 제출) 체크리스트
+코드 쪽 심사 대응(Apple 로그인 4.8, 계정 삭제 5.1.1(v), 개인정보처리방침, 한국어 사진 권한 문구, 1024 정사각형 아이콘)은 반영됨. 제출 전에 할 일:
+1. **설정·배포**: 4-6의 Apple 설정, `delete-account` 배포 → TestFlight 빌드로 Apple 로그인·계정 삭제 직접 확인 (테스트 계정으로!)
+2. **개인정보처리방침 URL**: `docs/privacy-policy.html`을 공개 주소에 올림 (예: GitHub 저장소 Settings > Pages > `main` 브랜치 `/docs` → `https://<아이디>.github.io/couple-app/privacy-policy.html`). 관리자 웹은 주소 비공개라 쓰지 않음
+3. **App Store Connect > 앱 정보**: 개인정보처리방침 URL, 카테고리(라이프스타일), 연령 등급 설문
+4. **앱 개인정보 보호(개인정보 라벨)**: 수집 — 연락처 정보(이메일, 이름), 사용자 콘텐츠(사진, 기타 콘텐츠: 일정·채팅), 식별자(사용자 ID), 기타(푸시 토큰은 해당 없음 처리 가능). 모두 "앱 기능" 목적, "사용자와 연결됨", **추적 안 함**
+5. **버전 정보**: 6.9인치 아이폰 스크린샷(1320x2868 등) 최소 1장~10장, 설명, 키워드, 지원 URL(방침 페이지 주소나 GitHub 저장소 주소도 가능)
+6. **심사 정보 > 로그인 정보**: 심사원은 소셜 로그인을 못 쓰는 경우가 많으니 **이메일 계정 2개를 만들어 커플로 연결해 두고** 그중 하나의 이메일·비밀번호를 입력. 메모에 "로그인 화면 하단 '기존 이메일 계정으로 로그인'을 눌러 입력" 이라고 적기 → 그래서 이메일 로그인은 출시 후에도 심사용으로 남겨둘 것
+7. 빌드 선택 → 심사 제출. 거절되면 사유를 보고 고쳐서 재제출
 
 ### 4-5. 테스트 / 검사
 - 테스트 코드·테스트 러너 없음
@@ -246,6 +317,11 @@ eas build --profile production --platform ios --auto-submit   # 빌드 후 App S
 | 22 | SDK 58로 업그레이드 | `npx expo install expo@^58 --fix` (잠금 파일 재생성), `StyleSheet.absoluteFillObject`(RN 0.88에서 삭제) 7곳 → `absoluteFill`, iOS 번들링 성공 확인. Node 22.13+ 필요 — 사용자가 nvm으로 직접 설치. 사용자가 아이폰 Expo Go에서 실행 확인 (2026-11-01) |
 | 23 | 잠금화면 위젯 "함께한 지 N일째" 뒤에 하트 `ෆ` 추가 | `DdayWidget.swift`의 텍스트를 `"\(entry.days)일째 ෆ"`로 변경 (iOS만, Android 홈 화면 위젯은 그대로). 실기기 확인은 TestFlight 빌드로 |
 | 24 | 개발용 앱으로 빌드해 보기 → TestFlight로 변경 | Apple 계정 잠금·약관 미동의로 막힘 → 해결(사용자). 기기 등록 단계에서 사용자가 TestFlight로만 테스트한다고 알려줌 → 개발용 앱 중단. `.easignore` 추가(폰트 업로드), EAS 환경 변수 등록은 권한 문제로 사용자가 직접 |
+| 25 | 일정 메모 작성 시 키패드에 내용이 가려짐 → 글쓰기 화면처럼 디자인 변경 | 화면 스크롤 방식·메모 전용 입력창은 사용자가 별로라고 해서 되돌림. 사용자가 보낸 커뮤니티 글쓰기 화면 스크린샷 참고해서 편집 모드 재구성: 메모를 제목 바로 아래로 올리고 하단 툴바를 키보드 위에 고정. 이어서 편집 모드 사진도 썸네일 줄로 변경 (길게 눌러 삭제 → ✕ 버튼). 제목·메모 구분선 (메모 라벨은 넣었다가 사용자 요청으로 제거), 툴바 사진 버튼 제거, 툴바가 키보드보다 늦게 올라오던 문제 → KeyboardAvoidingView 대신 Reanimated `useAnimatedKeyboard`로 변경 (Reanimated 4에서 deprecated 표시지만 Expo Go에서 동작). 이후 상세 화면도 같은 스타일로 변경, ··· 드롭다운 메뉴, 사진 둥근 카드 캐러셀, 사진 순서 변경(길게 눌러 끌기 + `010` 마이그레이션). 아이폰 확인 필요 |
+| 26 | 관리자 웹 완성·배포 | 별도 프로젝트 `../couple-admin` (Next.js 16). 린트·README 정리, GitHub 비공개 저장소 → Vercel Hobby 배포. 모바일 느림 → 인증 왕복 제거(`getClaims`), `next/image` 썸네일, 리전을 Supabase(ap-southeast-2)와 같은 `syd1`로 |
+| 27 | 비밀번호 관리 안 하고 싶음 → 카카오·네이버·구글 로그인, 어떤 걸로 들어와도 통합 로그인 | 애플 로그인은 일단 보류. 로그인 화면에 소셜 버튼(이메일은 접어둠), 로그인 연결 관리 화면(`linkIdentity`), 네이버는 Supabase 커스텀 OAuth + Edge Function. 각 콘솔·Supabase 설정은 사용자 몫(4-6) |
+| 28 | 관리자 웹 로그인도 소셜 로그인으로 | `../couple-admin` 비밀번호 로그인 제거 → 카카오·네이버·구글 + `/auth/callback`, `ADMIN_USER_IDS` 추가. Supabase Site URL이 `localhost:3000`이라 로그인 후 localhost로 가던 문제 → URL Configuration 수정(사용자) |
+| 29 | 인스타 릴스를 Meta 공식 임베드로 | 공식 embed 코드(`blockquote` + `embed.js`)로 바꾸고 다시 보기 버튼까지 넣었으나 사용자가 별로라고 해서 **전부 되돌림** (원본 링크 + 모바일 UA 유지) |
 
 ---
 
@@ -254,7 +330,7 @@ eas build --profile production --platform ios --auto-submit   # 빌드 후 App S
 - **Supabase 단독 백엔드**: 별도 서버 없이 Auth·DB·Realtime·Storage를 사용. 권한은 전부 RLS로 처리.
 - **마이그레이션은 SQL Editor 수동 실행**: Supabase CLI 미사용. 파일에 "이미 실행했어도 안전" 같은 재실행 고려가 들어가 있음(`IF NOT EXISTS` 등).
 - **인스타 링크 저장 구조 변경**: `instagram_url`(TEXT) → `instagram_urls`(TEXT[]) → `instagram_links`(JSONB `[{url, liked, memo?}]`). 링크별 하트 상태를 저장하기 위함. 수정 시 기존 링크의 하트 상태는 유지.
-- **릴스는 embed 대신 원본 링크 + 모바일 UA WebView**: embed 위젯이 PC 카드처럼 보여서, 실제 모바일 인스타 화면이 나오도록 변경.
+- **릴스는 embed 대신 원본 링크 + 모바일 UA WebView**: embed 위젯이 PC 카드처럼 보여서, 실제 모바일 인스타 화면이 나오도록 변경. 2026-11-30에 Meta 공식 embed 코드(`blockquote` + `embed.js`)를 다시 시도했으나, 영상이 끝나면 반복 대신 "Instagram에서 다시 보기"만 뜨는 등 사용자가 별로라고 해서 되돌림.
 - **매년 반복 일정은 DB에 복제하지 않고 조회 시 가상 생성**: `is_recurring` 일정 전체를 가져와 클라이언트에서 해당 월로 매핑 (`date` 타입에 LIKE가 불안정하기 때문). 2/29 같은 무효 날짜는 제외.
 - **메뉴 설정은 커플 공용(DB), 테마·지역 즐겨찾기·채팅 배경은 기기별(AsyncStorage)**.
 - **별칭은 상대방이 붙여줌**: `nickname_for_user1`은 user2가 설정. 본인은 자기 별칭을 바꿀 수 없음.
@@ -303,10 +379,12 @@ eas build --profile production --platform ios --auto-submit   # 빌드 후 App S
 12. **원격 저장소**: GitHub `MinHyun-code/couple-app` (public) — https://github.com/MinHyun-code/couple-app , 기본 브랜치 `main`, 2026-11-01 첫 푸시. 소스·DB 스키마가 공개돼 있으므로 RLS 허점(6번)이 더 쉽게 드러남. GitHub CLI는 `C:\Program Files\GitHub CLI\gh.exe`에 설치됨 (기존에 열려 있던 터미널에서는 PATH에 없을 수 있음).
 13. **Jalnan2 폰트는 저장소에 없음**: 공개 저장소·git 이력에서 제거함 (Pretendard·D2Coding은 SIL OFL이라 그대로 둠). clone한 환경에서는 이 파일이 없으므로 직접 받아 넣어야 함. EAS 빌드에는 `.easignore`로 업로드됨 (단, 이 PC처럼 로컬에 파일이 있을 때만). 이력 정리 때문에 2026-11-01에 `main`을 한 번 강제 푸시함. 예전 커밋(`9a7043e`)은 SHA로 직접 조회하면 GitHub 캐시에 아직 남아 있음(폰트만 포함, 키 없음) — 완전히 지우려면 저장소 삭제 후 재생성.
 14. **Expo Go SDK 따라가기**: 아이폰 Expo Go가 SDK 59로 올라가면 다시 같은 오류가 남 → 그때마다 SDK 업그레이드 필요.
-15. **앱 아이콘이 정사각형이 아님**: `src/assets/icon.png`, `src/assets/adaptive-icon.png`가 852x1846이라 `npx expo-doctor`에서 경고. 스토어 제출 전 1024x1024 정사각형으로 교체 필요.
+15. **앱 아이콘은 임시본**: 예전 아이콘(`icon.png`)이 852x1846 스플래시 이미지라, 그 안의 일러스트를 잘라 1024x1024 `app-icon.png`로 만듦. 원본이 작아 약간 흐릿함 → 고해상도 원본(1024 이상, 투명 배경 없음)으로 교체 권장.
+17. **Apple 계정 삭제 시 토큰 철회 안 함**: Apple은 Apple 로그인 계정 삭제 시 Apple REST API로 토큰 철회(revoke)를 권장. 지금은 Supabase 계정만 삭제 (철회하려면 Apple 개인 키(.p8)로 client secret을 만들어 `delete-account`에서 호출해야 함). 심사에서 지적되면 추가.
 16. **`npm audit` 취약점 경고**: 설치 시 29건(critical 1) 보고됨. 대부분 개발 도구 의존성으로 추정, `npm audit fix --force`는 Expo 버전을 깨뜨릴 수 있어 실행하지 않음 (확인 필요).
 
 ### 다음에 할 일 (우선순위 순)
+0. App Store 출시: 4-7 체크리스트 진행. 소셜 로그인 설정(4-6) → 두 사람 모두 로그인 연결 관리에서 소셜 계정 연결. 이메일·비밀번호 로그인은 **심사용 데모 계정 때문에 남겨둠** (가입 탭만 숨기는 건 가능). 관리자 웹(`../couple-admin`)은 비밀번호 로그인이라 이메일 로그인 제거 전에 이메일 링크 로그인 등으로 바꿔야 함
 1. EAS production 환경에 `SUPABASE_URL`, `SUPABASE_ANON_KEY` 등록 (4-2 참고) → TestFlight 빌드로 잠금화면 위젯(하트 포함) 확인 — 환경 변수 없이 빌드하면 앱이 켜지자마자 종료됨
 2. RLS 보강 (pending 커플 조회는 초대 코드 RPC로 대체, event_media insert 시 커플 확인 등) — 저장소가 public이 되어 우선순위 올림
 3. 운영 DB에서 `009` 실행 여부와 기존 컬럼 정의 확인 (Supabase Table Editor에서 `calendar_events` 컬럼 확인)
@@ -322,7 +400,7 @@ eas build --profile production --platform ios --auto-submit   # 빌드 후 App S
 - `avatars` / `event-images` 버킷의 public 여부와 업로드 정책
 - 캐릭터 탭을 숨긴 이유와 향후 계획 (❌ 취소인지 ⏳ 보류인지)
 - 일정별 유튜브/인스타 영상 공유(`MediaPlayerScreen`)를 버킷리스트 릴스로 대체한 것인지
-- 소셜 로그인(`expo-auth-session`) 도입 예정 여부
+- 소셜 로그인 각 콘솔·Supabase 설정 완료 여부 (4-6), 네이버 커스텀 제공자가 Edge Function userinfo로 실제 로그인되는지 실기기 확인
 - iOS/Android 위젯이 실제 기기에서 동작 확인됐는지
 - 주 테스트 기기(아이폰/안드로이드)와 App Store / Play Store 배포 진행 상황
 - `dist/` 폴더 용도 (웹 배포 여부)

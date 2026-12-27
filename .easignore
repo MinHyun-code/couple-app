@@ -11,3 +11,6 @@ expo-env.d.ts
 
 /ios/
 /android/
+
+# Supabase CLI 임시 파일 (연결된 프로젝트 정보)
+supabase/.temp/

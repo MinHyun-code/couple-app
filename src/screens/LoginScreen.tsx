@@ -5,11 +5,21 @@ import {
   ActivityIndicator, Alert, ScrollView
 } from 'react-native'
 import { useRouter } from 'expo-router'
+import * as AppleAuthentication from 'expo-apple-authentication'
+import type { User as AuthUser } from '@supabase/supabase-js'
 import { authApi, userApi } from '../lib/api'
+import { supabase } from '../lib/supabase'
+import { SOCIAL_PROVIDERS, signInWithSocial, type SocialProvider } from '../lib/socialAuth'
 import { useAuthStore } from '../store'
 import { FONT_HEADING } from '../theme'
 
 type Mode = 'login' | 'signup'
+
+// 소셜 제공자마다 이름이 담기는 메타데이터 키가 달라서 순서대로 찾는다
+const metaName = (u: AuthUser) => {
+  const m = u.user_metadata ?? {}
+  return ((m.full_name ?? m.name ?? m.nickname ?? m.preferred_username) as string | undefined) || null
+}
 
 export default function LoginScreen() {
   const router = useRouter()
@@ -19,6 +29,35 @@ export default function LoginScreen() {
   const [password, setPassword] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [loading, setLoading] = useState(false)
+  const [socialLoading, setSocialLoading] = useState<SocialProvider | null>(null)
+  // 기존 이메일 계정용 — 소셜 계정 연결이 끝나면 제거 예정
+  const [showEmail, setShowEmail] = useState(false)
+
+  // 로그인 직후: 프로필 확인(없으면 생성) → 스토어에 저장 → 시작 화면으로
+  const finishLogin = async (user: AuthUser) => {
+    let profile = await userApi.getProfile(user.id)
+    if (!profile) {
+      if (!user.email) throw new Error('이메일 제공에 동의해야 가입할 수 있어요.')
+      profile = await userApi.createProfile(user.id, user.email, metaName(user))
+    }
+    setUser(profile)
+    router.replace('/')
+  }
+
+  const handleSocial = async (provider: SocialProvider) => {
+    if (socialLoading) return
+    setSocialLoading(provider)
+    try {
+      const ok = await signInWithSocial(provider)
+      if (!ok) return // 사용자가 로그인 창을 닫음
+      const { data: { user } } = await supabase.auth.getUser()
+      if (user) await finishLogin(user)
+    } catch (e: any) {
+      Alert.alert('로그인 실패', e.message)
+    } finally {
+      setSocialLoading(null)
+    }
+  }
 
   const handleSubmit = async () => {
     if (!email || !password) return Alert.alert('이메일과 비밀번호를 입력해주세요.')
@@ -36,15 +75,7 @@ export default function LoginScreen() {
         setMode('login')
       } else {
         const { user } = await authApi.signIn(email, password)
-        if (user) {
-          let profile = await userApi.getProfile(user.id)
-          if (!profile) {
-            const name = ((user.user_metadata?.full_name as string | undefined) ?? displayName) || null
-            profile = await userApi.createProfile(user.id, user.email!, name)
-          }
-          setUser(profile)
-          router.replace('/')
-        }
+        if (user) await finishLogin(user)
       }
     } catch (e: any) {
       Alert.alert('오류', e.message)
@@ -66,6 +97,44 @@ export default function LoginScreen() {
           <Text style={styles.logoSub}>우리만의 특별한 공간</Text>
         </View>
 
+        {/* 소셜 로그인 */}
+        <View style={styles.socialList}>
+          {SOCIAL_PROVIDERS.map(p => p.id === 'apple' ? (
+            // Apple 버튼은 Apple 디자인 가이드에 맞춘 공식 버튼을 쓴다
+            <View key={p.id} style={socialLoading ? styles.dimmed : undefined} pointerEvents={socialLoading ? 'none' : 'auto'}>
+              <AppleAuthentication.AppleAuthenticationButton
+                buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
+                buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+                cornerRadius={12}
+                style={styles.appleBtn}
+                onPress={() => handleSocial('apple')}
+              />
+            </View>
+          ) : (
+            <TouchableOpacity
+              key={p.id}
+              style={[styles.socialBtn, { backgroundColor: p.bg }, p.border && { borderWidth: 1, borderColor: p.border }]}
+              onPress={() => handleSocial(p.id)}
+              disabled={!!socialLoading}
+              activeOpacity={0.8}
+            >
+              {socialLoading === p.id
+                ? <ActivityIndicator color={p.fg} />
+                : (
+                  <>
+                    <Text style={[styles.socialMark, { color: p.fg }]}>{p.mark}</Text>
+                    <Text style={[styles.socialText, { color: p.fg }]}>{p.name}로 계속하기</Text>
+                  </>
+                )}
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        <TouchableOpacity onPress={() => setShowEmail(v => !v)} style={styles.emailToggle}>
+          <Text style={styles.emailToggleText}>{showEmail ? '이메일 로그인 닫기' : '기존 이메일 계정으로 로그인'}</Text>
+        </TouchableOpacity>
+
+        {showEmail && <>
         {/* 탭 */}
         <View style={styles.tabRow}>
           {(['login', 'signup'] as Mode[]).map(m => (
@@ -113,6 +182,13 @@ export default function LoginScreen() {
             }
           </TouchableOpacity>
         </View>
+        </>}
+
+        <TouchableOpacity onPress={() => router.push('/privacy' as any)} style={styles.privacyLink}>
+          <Text style={styles.privacyText}>
+            계속하면 <Text style={styles.privacyUnderline}>개인정보처리방침</Text>에 동의하는 것으로 봐요.
+          </Text>
+        </TouchableOpacity>
       </ScrollView>
     </KeyboardAvoidingView>
   )
@@ -124,6 +200,20 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#fff' },
   inner: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 32, paddingVertical: 48 },
   logoArea: { alignItems: 'center', marginBottom: 40 },
+  socialList: { gap: 10 },
+  socialBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    borderRadius: 12, paddingVertical: 15, gap: 8, minHeight: 52,
+  },
+  appleBtn: { width: '100%', height: 52 },
+  dimmed: { opacity: 0.5 },
+  socialMark: { fontSize: 16, fontWeight: '800', width: 20, textAlign: 'center' },
+  socialText: { fontFamily: FONT_HEADING, fontSize: 16, fontWeight: '700' },
+  emailToggle: { alignSelf: 'center', paddingVertical: 18, marginBottom: 4 },
+  emailToggleText: { fontFamily: FONT_HEADING, fontSize: 14, color: '#aaa', textDecorationLine: 'underline' },
+  privacyLink: { alignSelf: 'center', paddingVertical: 12, marginTop: 12 },
+  privacyText: { fontFamily: FONT_HEADING, fontSize: 12, color: '#bbb', textAlign: 'center' },
+  privacyUnderline: { textDecorationLine: 'underline' },
   logoEmoji: { fontSize: 64, marginBottom: 8 },
   logoTitle: { fontFamily: FONT_HEADING, fontSize: 28, color: PINK, marginBottom: 4 },
   logoSub: { fontFamily: FONT_HEADING, fontSize: 16, color: '#aaa' },

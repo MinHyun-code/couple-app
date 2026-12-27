@@ -2,16 +2,17 @@ import React, { useState, useEffect, useCallback, useRef } from 'react'
 import {
   View, Text, TouchableOpacity, Pressable, StyleSheet, TextInput,
   Alert, ActivityIndicator, ScrollView, FlatList,
-  Platform, StatusBar, Dimensions, Modal
+  Platform, StatusBar, Dimensions, Modal, Keyboard
 } from 'react-native'
 import { Gallery, useImageResolution, fitContainer } from 'react-native-zoom-toolkit'
-import { runOnJS } from 'react-native-reanimated'
+import Animated, { runOnJS, useAnimatedKeyboard, useAnimatedStyle, FadeIn, ZoomIn } from 'react-native-reanimated'
 import { Image } from 'expo-image'
+import SortablePhotoGrid, { type SortablePhoto } from '../../src/components/SortablePhotoGrid'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import * as ImagePicker from 'expo-image-picker'
 import * as ImageManipulator from 'expo-image-manipulator'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { Ionicons } from '@expo/vector-icons'
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons'
 import { format } from 'date-fns'
 import { ko } from 'date-fns/locale'
 import { calendarApi, mediaApi, dateApi } from '../../src/lib/api'
@@ -24,8 +25,12 @@ import type { Region } from '../../src/data/regions'
 
 const PINK = '#FF6B9D'  // StyleSheet 기본값용
 const { width: SCREEN_W } = Dimensions.get('window')
-const CAROUSEL_H = 280
 const CONTENT_PAD = 22
+// 상세 화면 사진 카드: 여러 장이면 다음 사진이 오른쪽에 살짝 보이게 폭을 줄임
+const PHOTO_GAP = 10
+const PHOTO_PEEK = 28
+const photoCardW = (count: number) => SCREEN_W - CONTENT_PAD * 2 - (count > 1 ? PHOTO_PEEK : 0)
+const PHOTO_CARD_H = Math.round((SCREEN_W - CONTENT_PAD * 2) * 0.9)
 
 const ANNIVERSARY_ICONS = ['🎂', '💑', '💍', '🌹', '🎉', '❤️', '🥂', '🎁', '💝', '🫶', '🌸', '🎊', '✨', '🥰', '💕', '🌺', '🍾', '🕯️']
 
@@ -52,10 +57,10 @@ function GalleryImageItem({ uri }: { uri: string }) {
   )
 }
 
-function ImageSlide({ uri, primaryColor, onPress, onLongPress, onError, onReady }: { uri: string; primaryColor: string; onPress: () => void; onLongPress: () => void; onError: () => void; onReady?: () => void }) {
+function ImageSlide({ uri, width, label, primaryColor, onPress, onError, onReady }: { uri: string; width: number; label?: string; primaryColor: string; onPress: () => void; onError: () => void; onReady?: () => void }) {
   const [imgLoading, setImgLoading] = useState(true)
   return (
-    <TouchableOpacity style={slideStyles.slide} onPress={onPress} onLongPress={onLongPress} activeOpacity={0.95}>
+    <TouchableOpacity style={[slideStyles.slide, { width }]} onPress={onPress} activeOpacity={0.9}>
       <Image
         source={{ uri }}
         style={slideStyles.image}
@@ -69,13 +74,24 @@ function ImageSlide({ uri, primaryColor, onPress, onLongPress, onError, onReady 
           <ActivityIndicator color={primaryColor} size="large" />
         </View>
       )}
+      {label && (
+        <View style={slideStyles.counter}>
+          <Text style={slideStyles.counterText}>{label}</Text>
+        </View>
+      )}
     </TouchableOpacity>
   )
 }
 
 const slideStyles = StyleSheet.create({
-  slide: { width: SCREEN_W, height: CAROUSEL_H },
+  slide: { height: PHOTO_CARD_H, borderRadius: 18, overflow: 'hidden', backgroundColor: '#f2f2f2' },
   image: { width: '100%', height: '100%' },
+  counter: {
+    position: 'absolute', top: 12, right: 12,
+    paddingHorizontal: 9, paddingVertical: 4, borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
+  counterText: { fontFamily: FONT_HEADING, fontSize: 12, color: '#fff' },
   loader: {
     ...StyleSheet.absoluteFill,
     backgroundColor: '#f5f5f5',
@@ -366,6 +382,97 @@ const rpStyles = StyleSheet.create({
   sectionLabel: { fontFamily: FONT_HEADING, fontSize: 13, fontWeight: '700', color: '#bbb', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 2 },
 })
 
+// 상세 화면 ··· 메뉴: 버튼 바로 아래에 뜨는 드롭다운 (수정 / 삭제) → 삭제는 가운데 확인 카드
+function MoreMenuPopover({ visible, anchor, title, primary, onClose, onEdit, onDelete }: {
+  visible: boolean
+  anchor: { top: number; right: number }
+  title: string
+  primary: string
+  onClose: () => void
+  onEdit: () => void
+  onDelete: () => Promise<void>
+}) {
+  const [step, setStep] = useState<'menu' | 'confirm'>('menu')
+  const [deleting, setDeleting] = useState(false)
+
+  useEffect(() => { if (visible) { setStep('menu'); setDeleting(false) } }, [visible])
+
+  const handleConfirmDelete = async () => {
+    setDeleting(true)
+    try {
+      await onDelete()
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  return (
+    <Modal visible={visible} transparent animationType="none" statusBarTranslucent onRequestClose={onClose}>
+      {step === 'menu' ? (
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose}>
+          <Animated.View
+            entering={FadeIn.duration(140)}
+            style={[menuStyles.popover, { top: anchor.top, right: anchor.right }]}
+          >
+            <TouchableOpacity style={menuStyles.item} onPress={onEdit} activeOpacity={0.5}>
+              <Ionicons name="pencil" size={17} color="#4A4A4A" />
+              <Text style={menuStyles.itemText}>수정</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={menuStyles.item} onPress={() => setStep('confirm')} activeOpacity={0.5}>
+              <Ionicons name="trash" size={17} color="#4A4A4A" />
+              <Text style={menuStyles.itemText}>삭제</Text>
+            </TouchableOpacity>
+          </Animated.View>
+        </Pressable>
+      ) : (
+        <Pressable style={menuStyles.dim} onPress={deleting ? undefined : onClose}>
+          <Animated.View entering={ZoomIn.springify().damping(18).stiffness(260)} style={menuStyles.dialog}>
+            <Pressable onPress={e => e.stopPropagation()}>
+              <Text style={menuStyles.dialogTitle}>이 일정을 삭제할까요?</Text>
+              <Text style={menuStyles.dialogDesc} numberOfLines={2}>"{title}"과 사진이 모두 사라져요</Text>
+              <View style={menuStyles.dialogBtns}>
+                <TouchableOpacity style={[menuStyles.dialogBtn, menuStyles.cancelBtn]} onPress={onClose} disabled={deleting}>
+                  <Text style={menuStyles.cancelText}>취소</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[menuStyles.dialogBtn, { backgroundColor: primary }]}
+                  onPress={handleConfirmDelete}
+                  disabled={deleting}
+                >
+                  {deleting
+                    ? <ActivityIndicator color="#fff" />
+                    : <Text style={menuStyles.deleteText}>삭제</Text>}
+                </TouchableOpacity>
+              </View>
+            </Pressable>
+          </Animated.View>
+        </Pressable>
+      )}
+    </Modal>
+  )
+}
+
+const menuStyles = StyleSheet.create({
+  popover: {
+    position: 'absolute', minWidth: 150,
+    backgroundColor: '#fff', borderRadius: 18,
+    paddingVertical: 8, paddingHorizontal: 6,
+    shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 24, shadowOffset: { width: 0, height: 8 },
+    elevation: 12,
+  },
+  item: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 11, paddingHorizontal: 14 },
+  itemText: { fontFamily: FONT_HEADING, fontSize: 14, color: '#333' },
+  dim: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32 },
+  dialog: { width: '100%', maxWidth: 340, backgroundColor: '#fff', borderRadius: 22, padding: 22 },
+  dialogTitle: { fontFamily: FONT_HEADING, fontSize: 16, color: '#222' },
+  dialogDesc: { fontFamily: FONT_HEADING, fontSize: 13, color: '#999', marginTop: 8, lineHeight: 20 },
+  dialogBtns: { flexDirection: 'row', gap: 8, marginTop: 22 },
+  dialogBtn: { flex: 1, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  cancelBtn: { backgroundColor: '#F2F2F2' },
+  cancelText: { fontFamily: FONT_HEADING, fontSize: 14, color: '#666' },
+  deleteText: { fontFamily: FONT_HEADING, fontSize: 14, color: '#fff' },
+})
+
 export default function EventDetailScreen() {
   const { id, date, category } = useLocalSearchParams<{ id: string; date?: string; category?: string }>()
   const router = useRouter()
@@ -386,8 +493,8 @@ export default function EventDetailScreen() {
   // 확대된 사진을 아래로 드래그하면 닫기 - 닫힐 때 상세화면 캐러셀도 보고 있던 사진으로 맞춤
   const closeViewer = () => {
     setViewingImageIdx(null)
-    setPhotoIndex(viewerIdx)
-    carouselRef.current?.scrollTo({ x: viewerIdx * SCREEN_W, animated: false })
+    const count = (event?.media ?? []).filter(m => m.media_type === 'image').length
+    carouselRef.current?.scrollTo({ x: viewerIdx * (photoCardW(count) + PHOTO_GAP), animated: false })
   }
   const handleVerticalPull = (e: { translateY: number; released: boolean; velocityY: number }) => {
     'worklet'
@@ -397,7 +504,6 @@ export default function EventDetailScreen() {
     }
   }
   const [uploading, setUploading] = useState(false)
-  const [photoIndex, setPhotoIndex] = useState(0)
   const carouselRef = useRef<ScrollView>(null)
   const [form, setForm] = useState({ title: '', description: '', category: (category as EventCategory | undefined) ?? 'date', isRecurring: false, icon: '' })
   const [linkedIdea, setLinkedIdea] = useState<DateIdea | null>(null)
@@ -409,6 +515,18 @@ export default function EventDetailScreen() {
   const [newPhotos, setNewPhotos] = useState<string[]>([])
   const [regionCode, setRegionCode] = useState<string | null>(null)
   const [regionPickerVisible, setRegionPickerVisible] = useState(false)
+  const [moreMenuVisible, setMoreMenuVisible] = useState(false)
+  // ··· 버튼 위치를 재서 드롭다운을 버튼 바로 아래에 띄움
+  const moreBtnRef = useRef<React.ComponentRef<typeof View>>(null)
+  const [moreMenuAnchor, setMoreMenuAnchor] = useState({ top: TOP_PAD + 44, right: 16 })
+  const openMoreMenu = () => {
+    const btn = moreBtnRef.current
+    if (!btn) { setMoreMenuVisible(true); return }
+    btn.measureInWindow((x, y, w, h) => {
+      setMoreMenuAnchor({ top: y + h + 8, right: Math.max(SCREEN_W - (x + w) - 4, 12) })
+      setMoreMenuVisible(true)
+    })
+  }
 
   const loadEvent = useCallback(async () => {
     if (!id || isNew) return
@@ -444,6 +562,34 @@ export default function EventDetailScreen() {
     }
   }, [editing])
 
+  // 편집 중 바꾼 사진 순서 (사진 id 배열, 저장 버튼 누를 때 DB 반영). null이면 바꾸지 않음
+  const [mediaOrder, setMediaOrder] = useState<string[] | null>(null)
+  const [draggingPhoto, setDraggingPhoto] = useState(false)
+  useEffect(() => { setMediaOrder(null) }, [editing])
+  const orderImages = (list: EventMedia[]) => {
+    if (!mediaOrder) return list
+    const rank = (m: EventMedia) => { const i = mediaOrder.indexOf(m.id); return i === -1 ? Infinity : i }
+    return [...list].sort((a, b) => rank(a) - rank(b))
+  }
+
+  // 키보드가 올라와 있을 때만 툴바에 "키보드 내리기" 버튼 표시
+  const [keyboardVisible, setKeyboardVisible] = useState(false)
+  useEffect(() => {
+    const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow'
+    const hideEvt = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide'
+    const showSub = Keyboard.addListener(showEvt, () => setKeyboardVisible(true))
+    const hideSub = Keyboard.addListener(hideEvt, () => setKeyboardVisible(false))
+    return () => { showSub.remove(); hideSub.remove() }
+  }, [])
+
+  // 편집 화면 아래 여백 = 키보드 높이 (키보드 없을 땐 홈 인디케이터 영역만큼)
+  // iOS만 적용 — Android는 기존처럼 시스템이 화면 크기를 줄임
+  const keyboard = useAnimatedKeyboard()
+  const safeBottom = insets.bottom
+  const keyboardPadStyle = useAnimatedStyle(() => ({
+    paddingBottom: Platform.OS === 'ios' ? Math.max(keyboard.height.value, safeBottom) : safeBottom,
+  }))
+
   const handleSave = async () => {
     if (!form.title.trim()) return
     setSaving(true)
@@ -466,7 +612,8 @@ export default function EventDetailScreen() {
         if (newPhotos.length > 0) {
           setUploading(true)
           try {
-            await Promise.all(newPhotos.map(uri => mediaApi.uploadImage(created.id, user.id, uri)))
+            // 편집 화면에서 정한 순서대로 sort_order 저장
+            await Promise.all(newPhotos.map((uri, idx) => mediaApi.uploadImage(created.id, user.id, uri, idx)))
           } finally {
             setUploading(false)
           }
@@ -487,6 +634,11 @@ export default function EventDetailScreen() {
           date_idea_id: form.category === 'anniversary' ? null : (linkedIdea?.id ?? null),
           region_code: regionCode,
         })
+        // 사진 순서를 바꿨으면 저장 (지금 남아있는 사진만)
+        if (mediaOrder) {
+          const ordered = orderImages((event.media ?? []).filter(m => m.media_type === 'image'))
+          await mediaApi.updateOrder(ordered.map(m => m.id))
+        }
         await loadEvent()
         setEditing(false)
       }
@@ -497,17 +649,16 @@ export default function EventDetailScreen() {
     }
   }
 
-  const handleDelete = () => {
+  // ··· 메뉴 시트에서 삭제 확인 후 호출
+  const deleteEvent = async () => {
     if (!event) return
-    Alert.alert('일정 삭제', `"${event.title}"을 삭제할까요?`, [
-      { text: '취소' },
-      {
-        text: '삭제', style: 'destructive', onPress: async () => {
-          await calendarApi.delete(event.id)
-          router.back()
-        }
-      }
-    ])
+    try {
+      await calendarApi.delete(event.id)
+      setMoreMenuVisible(false)
+      router.back()
+    } catch (e: any) {
+      Alert.alert('오류', e.message)
+    }
   }
 
   const handleAddImage = async () => {
@@ -532,9 +683,13 @@ export default function EventDetailScreen() {
             [{ resize: { width: 1200 } }],
             { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG }
           )
-          return mediaApi.uploadImage(event.id, user.id, compressed.uri)
+          return compressed.uri
         })
-      )
+      ).then(uris => {
+        // 새 사진은 기존 사진 뒤에 붙임
+        const base = (event.media ?? []).filter(m => m.media_type === 'image').length
+        return Promise.all(uris.map((uri, i) => mediaApi.uploadImage(event.id, user.id, uri, base + i)))
+      })
       setEvent(prev => prev ? { ...prev, media: [...(prev.media ?? []), ...uploaded] } : prev)
       setNewMediaUrls(new Set(uploaded.map(m => m.url)))
     } catch (e: any) {
@@ -581,7 +736,6 @@ export default function EventDetailScreen() {
       {
         text: '삭제', style: 'destructive', onPress: async () => {
           await mediaApi.delete(media.id)
-          setPhotoIndex(0)
           await loadEvent()
         }
       }
@@ -598,333 +752,318 @@ export default function EventDetailScreen() {
 
   if (!isNew && !event) return null
 
+  // 작성자 표시: 별칭 → 이름 → 이메일 앞부분 순 (프로필 화면과 같은 규칙)
+  const authorName = (() => {
+    if (!event || !couple) return null
+    const isUser1 = couple.user1_id === user?.id
+    if (event.created_by === user?.id) {
+      const myNickname = isUser1 ? couple.nickname_for_user1 : couple.nickname_for_user2
+      return myNickname ?? user?.display_name ?? user?.email?.split('@')[0] ?? '나'
+    }
+    if (event.created_by === partner?.id) {
+      const partnerNickname = isUser1 ? couple.nickname_for_user2 : couple.nickname_for_user1
+      return partnerNickname ?? partner?.display_name ?? partner?.email?.split('@')[0] ?? '상대방'
+    }
+    return null
+  })()
+
   const images = isNew ? [] : (event?.media ?? []).filter(m => m.media_type === 'image')
+
+  const titleValid = form.title.trim().length > 0
+  const isAnniversary = form.category === 'anniversary'
+
+  // 방금 업로드한 사진이 화면에 다 뜨면 업로드 표시를 끔
+  const markMediaReady = (url: string) => {
+    if (!newMediaUrls.has(url)) return
+    setNewMediaUrls(prev => {
+      const next = new Set(prev)
+      next.delete(url)
+      if (next.size === 0) setUploading(false)
+      return next
+    })
+  }
+
+  // 조회 모드 사진: 둥근 카드 캐러셀 — 여러 장이면 다음 사진이 살짝 보임, 카드마다 "1/3" 표시 (사진 없으면 숨김)
+  const cardW = photoCardW(images.length)
+  const photoSection = images.length > 0 && (
+    <ScrollView
+      ref={carouselRef}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      snapToInterval={cardW + PHOTO_GAP}
+      snapToAlignment="start"
+      decelerationRate="fast"
+      style={styles.carousel}
+      contentContainerStyle={styles.carouselContent}
+    >
+      {images.map((m, idx) => (
+        <ImageSlide
+          key={m.id}
+          uri={m.url}
+          width={cardW}
+          label={images.length > 1 ? `${idx + 1}/${images.length}` : undefined}
+          primaryColor={primary}
+          onPress={() => { setViewingImageIdx(idx); setViewerIdx(idx) }}
+          onError={() => Alert.alert('이미지 로드 오류', `URL: ${m.url}\n\nSupabase Storage 버킷(event-images)이 public으로 설정됐는지 확인해주세요.`)}
+          onReady={() => markMediaReady(m.url)}
+        />
+      ))}
+    </ScrollView>
+  )
+
+  // 편집/등록 모드 사진: 4열 그리드, 길게 눌러 끌면 순서 변경 (첫 칸은 사진 추가 + 개수, 첫 사진은 "대표")
+  const editPhotos: SortablePhoto[] = isNew
+    ? newPhotos.map(uri => ({
+        key: uri,
+        uri,
+        onRemove: () => setNewPhotos(prev => prev.filter(u => u !== uri)),
+      }))
+    : orderImages(images).map(m => ({
+        key: m.id,
+        uri: m.url,
+        onPress: () => { const idx = images.indexOf(m); setViewingImageIdx(idx); setViewerIdx(idx) },
+        onRemove: () => handleDeleteMedia(m),
+        onReady: () => markMediaReady(m.url),
+      }))
+
+  const editPhotoGrid = (
+    <SortablePhotoGrid
+      width={SCREEN_W - CONTENT_PAD * 2}
+      photos={editPhotos}
+      primary={primary}
+      addDisabled={uploading}
+      onAdd={isNew ? handlePickNewPhotos : handleAddImage}
+      onReorder={keys => (isNew ? setNewPhotos(keys) : setMediaOrder(keys))}
+      onDragStateChange={setDraggingPhoto}
+    />
+  )
+
 
   return (
     <View style={styles.container}>
-      {/* 헤더 */}
-      <View style={[styles.header, { paddingTop: TOP_PAD }]}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Text style={styles.backIcon}>‹</Text>
-        </TouchableOpacity>
-        {editing ? (
-          <TouchableOpacity onPress={() => setDatePickerVisible(true)}>
-            <Text style={[styles.headerDate, { color: primary }]}>
-              {format(new Date(eventDate), 'M월 d일 (E)', { locale: ko })} ✎
-            </Text>
-          </TouchableOpacity>
-        ) : (
-          <Text style={styles.headerDate}>
-            {isNew ? '일정 등록' : format(new Date(event!.event_date), 'M월 d일 (E)', { locale: ko })}
-          </Text>
-        )}
-        {editing ? (
-          <TouchableOpacity onPress={handleSave} disabled={saving}>
-            <Text style={[styles.actionText, { color: primary }]}>{saving ? '저장중...' : '저장'}</Text>
-          </TouchableOpacity>
-        ) : (
-          <TouchableOpacity onPress={() => setEditing(true)}>
-            <Text style={[styles.actionText, { color: primary }]}>수정</Text>
-          </TouchableOpacity>
-        )}
-      </View>
-
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-      >
-        {/* 제목 */}
-        {editing ? (
-          <TextInput
-            style={[styles.titleInput, { borderColor: primary }]}
-            value={form.title}
-            onChangeText={t => setForm(f => ({ ...f, title: t }))}
-            placeholder="제목"
-            placeholderTextColor="#aaa"
-          />
-        ) : (
-          <Text style={styles.title}>{event!.title}</Text>
-        )}
-
-        {/* 카테고리 - 기념일이면 칩 숨김, 일정이면 기념일 제외 */}
-        {editing && form.category !== 'anniversary' ? (
-          <View style={styles.catRow}>
-            {(Object.keys(CATEGORY_EMOJI) as EventCategory[])
-              .filter(cat => cat !== 'anniversary')
-              .map(cat => (
-                <TouchableOpacity
-                  key={cat}
-                  style={[styles.catChip, form.category === cat && { borderColor: primary, backgroundColor: primary + '18' }]}
-                  onPress={() => setForm(f => ({ ...f, category: cat }))}
-                >
-                  <Text style={styles.catChipText}>{CATEGORY_EMOJI[cat]} {CATEGORY_LABEL[cat]}</Text>
-                </TouchableOpacity>
-              ))}
-          </View>
-        ) : !editing ? (
-          <View style={[styles.badge, { borderColor: primary, backgroundColor: primary + '18' }]}>
-            <Text style={[styles.badgeText, { color: primary }]}>{CATEGORY_EMOJI[event!.category]} {CATEGORY_LABEL[event!.category]}</Text>
-          </View>
-        ) : null}
-
-        {/* 매년 반복 - 기념일일 때만 */}
-        {(isNew || editing) && form.category === 'anniversary' && (
-          <TouchableOpacity
-            style={styles.recurringRow}
-            onPress={() => setForm(f => ({ ...f, isRecurring: !f.isRecurring }))}
-            activeOpacity={0.7}
-          >
-            <View style={styles.recurringInfo}>
-              <Text style={styles.recurringLabel}>매년 반복</Text>
-              <Text style={styles.recurringDesc}>매년 같은 날에 기념일로 표시돼요</Text>
-            </View>
-            <View style={[styles.toggle, form.isRecurring && { backgroundColor: primary }]}>
-              <View style={[styles.toggleThumb, form.isRecurring && styles.toggleThumbOn]} />
-            </View>
-          </TouchableOpacity>
-        )}
-
-        {/* 아이콘 선택 - 기념일일 때만 */}
-        {(isNew || editing) && form.category === 'anniversary' && (
-          <View style={styles.iconSection}>
-            <Text style={styles.sectionLabel}>아이콘</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.iconScroll}>
-              <View style={styles.iconRow}>
-                {ANNIVERSARY_ICONS.map(emoji => (
-                  <TouchableOpacity
-                    key={emoji}
-                    style={[styles.iconChip, form.icon === emoji && { borderColor: primary, backgroundColor: primary + '18' }]}
-                    onPress={() => setForm(f => ({ ...f, icon: f.icon === emoji ? '' : emoji }))}
-                  >
-                    <Text style={styles.iconEmoji}>{emoji}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </ScrollView>
-          </View>
-        )}
-
-        {/* 아이콘 표시 - 조회 모드 기념일 */}
-        {!editing && !isNew && event?.category === 'anniversary' && event.icon && (
-          <View style={styles.iconSection}>
-            <Text style={styles.sectionLabel}>아이콘</Text>
-            <Text style={styles.iconDisplay}>{event.icon}</Text>
-          </View>
-        )}
-
-        {/* 버킷리스트 연결 - 편집/등록 모드, 기념일 제외 */}
-        {(isNew || editing) && form.category !== 'anniversary' && (
-          <View style={styles.bucketSection}>
-            <Text style={styles.sectionLabel}>버킷리스트 연결</Text>
-            {linkedIdea ? (
-              <View style={[styles.linkedRow, { borderColor: primary, backgroundColor: primary + '18' }]}>
-                <Text style={styles.linkedEmoji}>{DATE_CAT_EMOJI[linkedIdea.category]}</Text>
-                <View style={styles.pickerItemBody}>
-                  <Text style={styles.linkedTitle} numberOfLines={1}>{linkedIdea.title}</Text>
-                  {linkedIdea.location ? (
-                    <Text style={styles.pickerItemSub}>📍 {linkedIdea.location}</Text>
-                  ) : null}
-                </View>
-                <TouchableOpacity onPress={() => setLinkedIdea(null)} style={styles.unlinkBtn}>
-                  <Text style={styles.unlinkText}>✕</Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <TouchableOpacity style={styles.pickIdeaBtn} onPress={() => setIdeaPickerVisible(true)}>
-                <Text style={styles.pickIdeaText}>💭  버킷리스트에서 가져오기</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        )}
-
-        {/* 연결된 버킷리스트 - 조회 모드에서만, 기념일 제외 */}
-        {!editing && !isNew && event?.category !== 'anniversary' && event?.date_idea && (
-          <View style={styles.bucketSection}>
-            <Text style={styles.sectionLabel}>연결된 버킷리스트</Text>
-            <View style={[styles.linkedRow, { borderColor: primary, backgroundColor: primary + '18' }]}>
-              <Text style={styles.linkedEmoji}>{DATE_CAT_EMOJI[event.date_idea.category]}</Text>
-              <View style={styles.pickerItemBody}>
-                <Text style={styles.linkedTitle}>{event.date_idea.title}</Text>
-                {event.date_idea.location ? (
-                  <Text style={styles.pickerItemSub}>📍 {event.date_idea.location}</Text>
-                ) : null}
-              </View>
-              <Text style={{ fontFamily: FONT_HEADING, fontSize: 20, color: '#ccc' }}>›</Text>
-            </View>
-          </View>
-        )}
-
-        {/* 지역 - 편집/등록 모드 */}
-        {(isNew || editing) && (
-          <View style={styles.bucketSection}>
-            <Text style={styles.sectionLabel}>지역</Text>
-            {regionCode ? (
-              <View style={[styles.linkedRow, { borderColor: primary, backgroundColor: primary + '18' }]}>
-                <TouchableOpacity style={styles.regionRowBody} onPress={() => setRegionPickerVisible(true)}>
-                  <Text style={styles.linkedEmoji}>📍</Text>
-                  <View style={styles.pickerItemBody}>
-                    <Text style={styles.linkedTitle}>{getRegionByCode(regionCode)?.fullName}</Text>
-                  </View>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => setRegionCode(null)} style={styles.unlinkBtn}>
-                  <Text style={styles.unlinkText}>✕</Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <TouchableOpacity style={styles.pickIdeaBtn} onPress={() => setRegionPickerVisible(true)}>
-                <Text style={styles.pickIdeaText}>📍  지역 선택하기</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        )}
-
-        {/* 지역 표시 - 조회 모드 */}
-        {!editing && !isNew && event?.region_code && (
-          <View style={styles.bucketSection}>
-            <Text style={styles.sectionLabel}>지역</Text>
-            <View style={[styles.linkedRow, { borderColor: primary, backgroundColor: primary + '18' }]}>
-              <Text style={styles.linkedEmoji}>📍</Text>
-              <View style={styles.pickerItemBody}>
-                <Text style={styles.linkedTitle}>{getRegionByCode(event.region_code)?.fullName}</Text>
-              </View>
-            </View>
-          </View>
-        )}
-
-        {/* 매년 반복 표시 - 조회 모드 기념일 */}
-        {!editing && !isNew && event?.category === 'anniversary' && (
-          <View style={styles.recurringRow}>
-            <View style={styles.recurringInfo}>
-              <Text style={styles.recurringLabel}>매년 반복</Text>
-              <Text style={styles.recurringDesc}>매년 같은 날에 기념일로 표시돼요</Text>
-            </View>
-            <View style={[styles.toggle, event.is_recurring && { backgroundColor: primary }]}>
-              <View style={[styles.toggleThumb, event.is_recurring && styles.toggleThumbOn]} />
-            </View>
-          </View>
-        )}
-
-        {/* 메모 */}
-        <Text style={styles.sectionLabel}>메모</Text>
-        {editing ? (
-          <TextInput
-            style={styles.descInput}
-            value={form.description}
-            onChangeText={t => setForm(f => ({ ...f, description: t }))}
-            placeholder="메모를 입력하세요"
-            placeholderTextColor="#aaa"
-            multiline
-          />
-        ) : (
-          <Text style={styles.desc}>{event!.description || '메모가 없어요'}</Text>
-        )}
-
-        {/* 사진 섹션 - 조회 모드에서 사진이 없으면 섹션 자체를 숨김 */}
-        {(isNew || editing || images.length > 0) && (
-          <View style={styles.photoHeader}>
-            <Text style={styles.sectionLabel}>사진</Text>
-            {!isNew && editing && (
-              <TouchableOpacity
-                style={[styles.addPhotoBtn, { backgroundColor: primary }]}
-                onPress={handleAddImage}
-                disabled={uploading}
-              >
-                <Text style={styles.addPhotoText}>+ 사진 추가</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        )}
-
-        {isNew ? (
-          newPhotos.length === 0 ? (
-            <TouchableOpacity style={styles.emptyPhoto} onPress={handlePickNewPhotos} disabled={uploading}>
-              <Text style={styles.emptyPhotoIcon}>📷</Text>
-              <Text style={styles.emptyPhotoLabel}>사진을 추가해보세요</Text>
+      {editing ? (
+        <>
+          {/* ── 편집/등록 헤더: 뒤로 + 저장 ── */}
+          <View style={[styles.editHeader, { paddingTop: TOP_PAD }]}>
+            <TouchableOpacity onPress={() => router.back()} style={styles.editBackBtn} hitSlop={8}>
+              <Ionicons name="chevron-back" size={28} color="#222" />
             </TouchableOpacity>
-          ) : (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.newPhotoScroll}>
-              <View style={styles.newPhotoRow}>
-                {newPhotos.map((uri, idx) => (
-                  <View key={uri} style={styles.newPhotoThumbWrap}>
-                    <Image source={{ uri }} style={styles.newPhotoThumb} contentFit="cover" />
-                    <TouchableOpacity
-                      style={styles.newPhotoRemove}
-                      onPress={() => setNewPhotos(prev => prev.filter((_, i) => i !== idx))}
-                    >
-                      <Text style={styles.newPhotoRemoveText}>✕</Text>
-                    </TouchableOpacity>
-                  </View>
-                ))}
-                <TouchableOpacity
-                  style={[styles.newPhotoAddTile, { borderColor: primary }]}
-                  onPress={handlePickNewPhotos}
-                  disabled={uploading}
-                >
-                  <Text style={[styles.newPhotoAddText, { color: primary }]}>+</Text>
-                </TouchableOpacity>
-              </View>
-            </ScrollView>
-          )
-        ) : images.length === 0 ? (
-          editing ? (
-            <TouchableOpacity style={styles.emptyPhoto} onPress={handleAddImage} disabled={uploading}>
-              <Text style={styles.emptyPhotoIcon}>📷</Text>
-              <Text style={styles.emptyPhotoLabel}>사진을 추가해보세요</Text>
+            <TouchableOpacity onPress={handleSave} disabled={saving || !titleValid} hitSlop={8}>
+              <Text style={[styles.editSaveText, { color: titleValid && !saving ? primary : '#D5D5D5' }]}>
+                {saving ? '저장중...' : '저장'}
+              </Text>
             </TouchableOpacity>
-          ) : null
-        ) : (
-          <View>
+          </View>
+
+          {/* 키보드 높이를 UI 스레드에서 프레임 단위로 따라감 → 툴바가 키보드와 동시에 올라옴 */}
+          <Animated.View style={[styles.flex1, keyboardPadStyle]}>
             <ScrollView
-              ref={carouselRef}
-              horizontal
-              pagingEnabled
-              showsHorizontalScrollIndicator={false}
-              style={styles.carousel}
-              onMomentumScrollEnd={e => {
-                const idx = Math.round(e.nativeEvent.contentOffset.x / SCREEN_W)
-                setPhotoIndex(idx)
-              }}
+              style={styles.scroll}
+              contentContainerStyle={styles.editContent}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="interactive"
+              scrollEnabled={!draggingPhoto}
             >
-              {images.map((m, idx) => (
-                <ImageSlide
-                  key={m.id}
-                  uri={m.url}
-                  primaryColor={primary}
-                  onPress={() => { setViewingImageIdx(idx); setViewerIdx(idx) }}
-                  onLongPress={() => { if (editing) handleDeleteMedia(m) }}
-                  onError={() => Alert.alert('이미지 로드 오류', `URL: ${m.url}\n\nSupabase Storage 버킷(event-images)이 public으로 설정됐는지 확인해주세요.`)}
-                  onReady={newMediaUrls.has(m.url) ? () => {
-                    setNewMediaUrls(prev => {
-                      const next = new Set(prev)
-                      next.delete(m.url)
-                      if (next.size === 0) setUploading(false)
-                      return next
-                    })
-                  } : undefined}
-                />
-              ))}
+              {/* 날짜 줄 */}
+              <TouchableOpacity style={styles.metaRow} onPress={() => setDatePickerVisible(true)} activeOpacity={0.6}>
+                <View style={[styles.metaIcon, { backgroundColor: primary + '18' }]}>
+                  <Text style={styles.metaIconText}>
+                    {isAnniversary ? (form.icon || CATEGORY_EMOJI.anniversary) : CATEGORY_EMOJI[form.category]}
+                  </Text>
+                </View>
+                <Text style={styles.metaText}>{format(new Date(eventDate), 'yyyy년 M월 d일 (E)', { locale: ko })}</Text>
+                <Ionicons name="chevron-forward" size={16} color="#999" />
+              </TouchableOpacity>
+
+              {/* 카테고리 - 기념일이면 아이콘·매년 반복, 아니면 카테고리 칩 */}
+              {!isAnniversary ? (
+                <View style={styles.editCatRow}>
+                  {(Object.keys(CATEGORY_EMOJI) as EventCategory[])
+                    .filter(cat => cat !== 'anniversary')
+                    .map(cat => {
+                      const active = form.category === cat
+                      return (
+                        <TouchableOpacity
+                          key={cat}
+                          style={[styles.editCatChip, active && { backgroundColor: primary + '18' }]}
+                          onPress={() => setForm(f => ({ ...f, category: cat }))}
+                        >
+                          <Text style={[styles.editCatChipText, active && { color: primary }]}>
+                            {CATEGORY_EMOJI[cat]} {CATEGORY_LABEL[cat]}
+                          </Text>
+                        </TouchableOpacity>
+                      )
+                    })}
+                </View>
+              ) : (
+                <>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.iconScroll}>
+                    <View style={styles.iconRow}>
+                      {ANNIVERSARY_ICONS.map(emoji => (
+                        <TouchableOpacity
+                          key={emoji}
+                          style={[styles.iconChip, form.icon === emoji && { borderColor: primary, backgroundColor: primary + '18' }]}
+                          onPress={() => setForm(f => ({ ...f, icon: f.icon === emoji ? '' : emoji }))}
+                        >
+                          <Text style={styles.iconEmoji}>{emoji}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </ScrollView>
+                  <TouchableOpacity
+                    style={styles.recurringRow}
+                    onPress={() => setForm(f => ({ ...f, isRecurring: !f.isRecurring }))}
+                    activeOpacity={0.7}
+                  >
+                    <View style={styles.recurringInfo}>
+                      <Text style={styles.recurringLabel}>매년 반복</Text>
+                      <Text style={styles.recurringDesc}>매년 같은 날에 기념일로 표시돼요</Text>
+                    </View>
+                    <View style={[styles.toggle, form.isRecurring && { backgroundColor: primary }]}>
+                      <View style={[styles.toggleThumb, form.isRecurring && styles.toggleThumbOn]} />
+                    </View>
+                  </TouchableOpacity>
+                </>
+              )}
+
+              {/* 제목 / 메모 - 테두리 없는 입력 */}
+              <TextInput
+                style={styles.editTitleInput}
+                value={form.title}
+                onChangeText={t => setForm(f => ({ ...f, title: t }))}
+                placeholder="제목을 입력해주세요"
+                placeholderTextColor="#C4C4C4"
+              />
+              <View style={styles.editDivider} />
+              <TextInput
+                style={styles.editMemoInput}
+                value={form.description}
+                onChangeText={t => setForm(f => ({ ...f, description: t }))}
+                placeholder="메모를 입력해주세요"
+                placeholderTextColor="#C4C4C4"
+                multiline
+                scrollEnabled={false}
+                textAlignVertical="top"
+              />
+
+              {/* 사진 썸네일 */}
+              {editPhotoGrid}
+
+              {/* 연결된 버킷리스트 / 지역 태그 */}
+              {((linkedIdea && !isAnniversary) || regionCode) && (
+                <View style={styles.tagRow}>
+                  {linkedIdea && !isAnniversary && (
+                    <View style={[styles.tag, { backgroundColor: primary + '14' }]}>
+                      <Text style={[styles.tagText, { color: primary }]} numberOfLines={1}>
+                        {DATE_CAT_EMOJI[linkedIdea.category]} {linkedIdea.title}
+                      </Text>
+                      <TouchableOpacity onPress={() => setLinkedIdea(null)} hitSlop={8}>
+                        <Ionicons name="close" size={14} color={primary} />
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                  {regionCode && (
+                    <View style={[styles.tag, { backgroundColor: primary + '14' }]}>
+                      <Text style={[styles.tagText, { color: primary }]} numberOfLines={1}>
+                        📍 {getRegionByCode(regionCode)?.fullName}
+                      </Text>
+                      <TouchableOpacity onPress={() => setRegionCode(null)} hitSlop={8}>
+                        <Ionicons name="close" size={14} color={primary} />
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                </View>
+              )}
             </ScrollView>
-            {images.length > 1 && (
-              <View style={styles.dotsRow}>
-                {images.map((_, i) => (
-                  <View key={i} style={[styles.dot, i === photoIndex && { backgroundColor: primary, width: 18, borderRadius: 3 }]} />
-                ))}
+
+            {/* ── 하단 툴바 (키보드 바로 위) ── */}
+            <View style={styles.toolbar}>
+              {!isAnniversary && (
+                <TouchableOpacity style={styles.toolBtn} onPress={() => setIdeaPickerVisible(true)}>
+                  <Ionicons name={linkedIdea ? 'heart' : 'heart-outline'} size={20} color={linkedIdea ? primary : '#888'} />
+                  <Text style={[styles.toolText, linkedIdea && { color: primary }]}>버킷리스트</Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity style={styles.toolBtn} onPress={() => setRegionPickerVisible(true)}>
+                <Ionicons name={regionCode ? 'location' : 'location-outline'} size={20} color={regionCode ? primary : '#888'} />
+                <Text style={[styles.toolText, !!regionCode && { color: primary }]}>지역</Text>
+              </TouchableOpacity>
+              <View style={styles.flex1} />
+              {keyboardVisible && (
+                <TouchableOpacity onPress={Keyboard.dismiss} hitSlop={10}>
+                  <MaterialCommunityIcons name="keyboard-close" size={26} color="#999" />
+                </TouchableOpacity>
+              )}
+            </View>
+          </Animated.View>
+        </>
+      ) : (
+        <>
+          {/* ── 조회 헤더 ── */}
+          <View style={[styles.editHeader, { paddingTop: TOP_PAD }]}>
+            <TouchableOpacity onPress={() => router.back()} style={styles.editBackBtn} hitSlop={8}>
+              <Ionicons name="chevron-back" size={28} color="#222" />
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView
+            style={styles.scroll}
+            contentContainerStyle={styles.editContent}
+          >
+            {/* 날짜 줄 - 편집 화면과 같은 모양 */}
+            <View style={styles.metaRow}>
+              <View style={[styles.metaIcon, { backgroundColor: primary + '18' }]}>
+                <Text style={styles.metaIconText}>
+                  {event!.category === 'anniversary' ? (event!.icon || CATEGORY_EMOJI.anniversary) : CATEGORY_EMOJI[event!.category]}
+                </Text>
+              </View>
+              <View>
+                <Text style={styles.metaText}>{format(new Date(event!.event_date), 'yyyy년 M월 d일 (E)', { locale: ko })}</Text>
+                <Text style={styles.metaSub}>
+                  {CATEGORY_LABEL[event!.category]}
+                  {event!.category === 'anniversary' && event!.is_recurring ? ' · 매년 반복' : ''}
+                  {authorName ? ` · ${authorName} 작성` : ''}
+                </Text>
+              </View>
+              {/* 날짜 줄 오른쪽 끝 ··· (수정/삭제 메뉴) */}
+              <View style={styles.flex1} />
+              <TouchableOpacity ref={moreBtnRef} onPress={openMoreMenu} hitSlop={10} style={styles.moreBtn}>
+                <Ionicons name="ellipsis-horizontal" size={20} color="#999" />
+              </TouchableOpacity>
+            </View>
+
+            {/* 제목 / 메모 */}
+            <View style={styles.viewBody}>
+              <Text style={styles.title}>{event!.title}</Text>
+              {event!.description ? (
+                <Text style={styles.desc}>{event!.description}</Text>
+              ) : null}
+            </View>
+
+            {/* 연결된 버킷리스트 / 지역 태그 */}
+            {((event!.category !== 'anniversary' && event!.date_idea) || event!.region_code) && (
+              <View style={styles.tagRow}>
+                {event!.category !== 'anniversary' && event!.date_idea && (
+                  <View style={[styles.tag, { backgroundColor: primary + '14' }]}>
+                    <Text style={[styles.tagText, { color: primary }]} numberOfLines={1}>
+                      {DATE_CAT_EMOJI[event!.date_idea.category]} {event!.date_idea.title}
+                    </Text>
+                  </View>
+                )}
+                {event!.region_code && (
+                  <View style={[styles.tag, { backgroundColor: primary + '14' }]}>
+                    <Text style={[styles.tagText, { color: primary }]} numberOfLines={1}>
+                      📍 {getRegionByCode(event!.region_code)?.fullName}
+                    </Text>
+                  </View>
+                )}
               </View>
             )}
-            {editing && (
-              <Text style={styles.hintText}>길게 눌러서 사진 삭제</Text>
-            )}
-          </View>
-        )}
 
-        {/* 일정 삭제 */}
-        {!isNew && (
-          <TouchableOpacity style={[styles.deleteBtn, { backgroundColor: primary + '18' }]} onPress={handleDelete}>
-            <Text style={[styles.deleteText, { color: primary }]}>일정 삭제</Text>
-          </TouchableOpacity>
-        )}
-      </ScrollView>
+            {photoSection}
+          </ScrollView>
+        </>
+      )}
 
       {/* 버킷리스트 피커 */}
       <Modal visible={ideaPickerVisible} animationType="slide" statusBarTranslucent onRequestClose={() => { setIdeaPickerVisible(false); setIdeaSearch('') }}>
@@ -976,6 +1115,18 @@ export default function EventDetailScreen() {
           />
         </View>
       </Modal>
+
+      {event && (
+        <MoreMenuPopover
+          visible={moreMenuVisible}
+          anchor={moreMenuAnchor}
+          title={event.title}
+          primary={primary}
+          onClose={() => setMoreMenuVisible(false)}
+          onEdit={() => { setMoreMenuVisible(false); setEditing(true) }}
+          onDelete={deleteEvent}
+        />
+      )}
 
       <DatePickerModal
         visible={datePickerVisible}
@@ -1043,92 +1194,57 @@ const styles = StyleSheet.create({
   uploadBox: { backgroundColor: '#fff', borderRadius: 16, paddingVertical: 28, paddingHorizontal: 40, alignItems: 'center', gap: 14 },
   uploadText: { fontFamily: FONT_HEADING, fontSize: 15, color: '#333' },
   container: { flex: 1, backgroundColor: '#fff' },
-  header: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 16, paddingBottom: 14,
-    borderBottomWidth: 1, borderColor: '#f0f0f0',
-    backgroundColor: '#fff',
-  },
-  backBtn: { padding: 4, minWidth: 40 },
-  backIcon: { fontSize: 32, color: '#333', lineHeight: 36 },
-  headerDate: { fontFamily: FONT_HEADING, fontSize: 15, fontWeight: '600', color: '#555' },
-  actionText: { fontFamily: FONT_HEADING, fontSize: 15, fontWeight: '700', color: PINK, minWidth: 40, textAlign: 'right' },
   scroll: { flex: 1 },
-  scrollContent: { padding: CONTENT_PAD, gap: 16, paddingBottom: 48 },
-  title: { fontFamily: FONT_HEADING, fontSize: 28, color: '#222' },
-  titleInput: {
-    fontFamily: FONT_HEADING, fontSize: 26, color: '#222',
-    borderBottomWidth: 2, borderColor: PINK,
-    paddingVertical: 8, paddingHorizontal: 0,
-    lineHeight: 34,
-  },
-  catRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  catChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, backgroundColor: '#f5f5f5', borderWidth: 1.5, borderColor: 'transparent' },
-  catChipActive: { borderColor: PINK, backgroundColor: '#fff5f9' },
-  catChipText: { fontFamily: FONT_HEADING, fontSize: 15, color: '#555' },
-  badge: { alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 5, borderRadius: 20, backgroundColor: '#fff5f9', borderWidth: 1.5, borderColor: PINK },
-  badgeText: { fontFamily: FONT_HEADING, fontSize: 15, color: PINK, fontWeight: '600' },
-  sectionLabel: { fontFamily: FONT_HEADING, fontSize: 14, fontWeight: '700', color: '#bbb', textTransform: 'uppercase', letterSpacing: 0.5 },
-  desc: { fontFamily: FONT_HEADING, fontSize: 15, color: '#555', lineHeight: 24, marginTop: -8 },
-  descInput: {
-    fontFamily: FONT_HEADING, fontSize: 15, color: '#333', lineHeight: 22,
-    borderWidth: 1.5, borderColor: '#ececec', borderRadius: 12,
-    padding: 14, minHeight: 100, marginTop: -8,
-  },
-  photoHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  addPhotoBtn: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 20, backgroundColor: PINK, minWidth: 80, alignItems: 'center' },
-  addPhotoText: { fontFamily: FONT_HEADING, color: '#fff', fontSize: 15, fontWeight: '700' },
-  emptyPhoto: {
-    height: 140, borderRadius: 16, backgroundColor: '#f9f9f9',
-    borderWidth: 1.5, borderColor: '#e8e8e8', borderStyle: 'dashed',
-    alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: -8,
-  },
-  emptyPhotoIcon: { fontSize: 40 },
-  emptyPhotoLabel: { fontFamily: FONT_HEADING, fontSize: 15, color: '#bbb' },
-  // 캐러셀 - 좌우 패딩 상쇄해서 전체 너비 사용
-  carousel: {
-    marginHorizontal: -CONTENT_PAD,
-    height: CAROUSEL_H,
-  },
-  slide: {
-    width: SCREEN_W,
-    height: CAROUSEL_H,
-  },
-  slideImage: {
-    width: '100%',
-    height: '100%',
-  },
-  // 등록 모드 - 로컬 사진 미리보기
-  newPhotoScroll: { marginHorizontal: -CONTENT_PAD },
-  newPhotoRow: { flexDirection: 'row', gap: 10, paddingHorizontal: CONTENT_PAD, paddingVertical: 4 },
-  newPhotoThumbWrap: { width: 90, height: 90, borderRadius: 14, overflow: 'visible' },
-  newPhotoThumb: { width: '100%', height: '100%', borderRadius: 14 },
-  newPhotoRemove: {
-    position: 'absolute', top: -6, right: -6, width: 22, height: 22, borderRadius: 11,
-    backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center',
-  },
-  newPhotoRemoveText: { color: '#fff', fontSize: 11 },
-  newPhotoAddTile: {
-    width: 90, height: 90, borderRadius: 14,
-    borderWidth: 1.5, borderStyle: 'dashed', backgroundColor: '#fafafa',
-    alignItems: 'center', justifyContent: 'center',
-  },
-  newPhotoAddText: { fontSize: 28, fontWeight: '300' },
+  flex1: { flex: 1 },
 
-  dotsRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6, marginTop: 10 },
-  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#ddd' },
-  dotActive: { backgroundColor: PINK, width: 18, borderRadius: 3 },
-  hintText: { fontFamily: FONT_HEADING, textAlign: 'center', fontSize: 14, color: '#ccc', marginTop: 6 },
-  deleteBtn: { marginTop: 8, padding: 16, borderRadius: 14, backgroundColor: '#fff0f0', alignItems: 'center' },
-  deleteText: { fontFamily: FONT_HEADING, color: '#ff4757', fontWeight: '600', fontSize: 15 },
+  // ── 편집/등록 모드 (글쓰기 화면 스타일) ──
+  editHeader: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 14, paddingBottom: 8, backgroundColor: '#fff',
+  },
+  editBackBtn: { padding: 2 },
+  editSaveText: { fontFamily: FONT_HEADING, fontSize: 17, fontWeight: '700', paddingHorizontal: 6 },
+  editContent: { paddingHorizontal: CONTENT_PAD, paddingTop: 8, paddingBottom: 32, gap: 16 },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  metaIcon: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  metaIconText: { fontSize: 17 },
+  metaText: { fontFamily: FONT_HEADING, fontSize: 16, color: '#444' },
+  metaSub: { fontFamily: FONT_HEADING, fontSize: 13, color: '#aaa', marginTop: 2 },
+  viewBody: { gap: 20, paddingTop: 4 },
+  editCatRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  editCatChip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: '#F4F4F4' },
+  editCatChipText: { fontFamily: FONT_HEADING, fontSize: 14, color: '#888' },
+  editTitleInput: {
+    fontFamily: FONT_HEADING, fontSize: 19, color: '#222',
+    paddingVertical: 6, paddingHorizontal: 0, marginTop: 4,
+  },
+  editDivider: { height: 1, backgroundColor: '#F0F0F0', marginTop: -6 },
+  editMemoInput: {
+    fontFamily: FONT_HEADING, fontSize: 14, color: '#333', lineHeight: 22,
+    minHeight: 160, paddingTop: 0, paddingHorizontal: 0,
+  },
+  tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  tag: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, maxWidth: '100%' },
+  tagText: { fontFamily: FONT_HEADING, fontSize: 14, flexShrink: 1 },
+  toolbar: {
+    flexDirection: 'row', alignItems: 'center', gap: 18,
+    paddingHorizontal: 18, paddingTop: 10, paddingBottom: 10,
+    borderTopWidth: 1, borderColor: '#F0F0F0', backgroundColor: '#fff',
+  },
+  toolBtn: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  toolText: { fontFamily: FONT_HEADING, fontSize: 15, color: '#666' },
+  title: { fontFamily: FONT_HEADING, fontSize: 19, color: '#222' },
+  desc: { fontFamily: FONT_HEADING, fontSize: 14, color: '#555', lineHeight: 22 },
+  // 사진 카드 캐러셀 - 화면 끝까지 넘기되 카드는 본문 여백에 맞춰 시작
+  carousel: { marginHorizontal: -CONTENT_PAD, marginTop: 4 },
+  carouselContent: { paddingHorizontal: CONTENT_PAD, gap: PHOTO_GAP },
+  moreBtn: { padding: 4 },
 
   // 아이콘 선택
-  iconSection: { gap: 8 },
   iconScroll: { marginHorizontal: -CONTENT_PAD },
   iconRow: { flexDirection: 'row', gap: 8, paddingHorizontal: CONTENT_PAD, paddingVertical: 4 },
   iconChip: { width: 48, height: 48, borderRadius: 14, borderWidth: 1.5, borderColor: '#ececec', backgroundColor: '#fafafa', alignItems: 'center', justifyContent: 'center' },
   iconEmoji: { fontSize: 24 },
-  iconDisplay: { fontSize: 40 },
 
   // 매년 반복 토글
   recurringRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f9f9f9', borderRadius: 14, padding: 16, gap: 12 },
@@ -1138,17 +1254,6 @@ const styles = StyleSheet.create({
   toggle: { width: 46, height: 26, borderRadius: 13, backgroundColor: '#ddd', justifyContent: 'center', paddingHorizontal: 3 },
   toggleThumb: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#fff', shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 2, elevation: 2 },
   toggleThumbOn: { alignSelf: 'flex-end' },
-
-  // 버킷리스트 연결
-  bucketSection: { gap: 8 },
-  linkedRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff5f9', borderRadius: 12, padding: 12, borderWidth: 1.5, borderColor: PINK, gap: 10 },
-  regionRowBody: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  linkedEmoji: { fontSize: 20 },
-  linkedTitle: { fontFamily: FONT_HEADING, fontSize: 14, fontWeight: '600', color: '#333' },
-  unlinkBtn: { padding: 4 },
-  unlinkText: { fontFamily: FONT_HEADING, fontSize: 14, color: '#aaa' },
-  pickIdeaBtn: { padding: 14, borderRadius: 12, backgroundColor: '#f9f9f9', borderWidth: 1.5, borderColor: '#ececec', alignItems: 'center' },
-  pickIdeaText: { fontFamily: FONT_HEADING, fontSize: 14, color: '#888' },
 
   // 피커 모달
   pickerWrap: { flex: 1, backgroundColor: '#fff' },
