@@ -501,9 +501,9 @@ export default function CalendarScreen() {
 
         </Animated.View>
 
-        {/* 로딩 스피너 - 주 수(4/5/6주)와 무관하게 항상 그리드 전체 영역 정중앙에 표시 */}
+        {/* 로딩 스피너 - 이번 달에 실제로 보이는 주(4/5/6주) 영역의 정중앙에 표시 */}
         {loading && (
-          <View style={[styles.loadingSpinnerWrap, { top: CAL_HEADER_H + ribbonH + CAL_WEEKDAY_H, height: 6 * dayH }]}>
+          <View style={[styles.loadingSpinnerWrap, { top: CAL_HEADER_H + ribbonH + CAL_WEEKDAY_H + 4 /* weekdayRow marginBottom */, height: numWeeks * dayH }]}>
             <ActivityIndicator color={primary} size="small" />
           </View>
         )}
