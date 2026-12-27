@@ -507,13 +507,12 @@ export default function CalendarScreen() {
 
         </Animated.View>
 
-        {/* 로딩 스피너 - 눈에 보이는 날짜 숫자들의 정중앙에 표시
-            (숫자는 칸 위쪽에 붙어 있어서(dayCell paddingTop 6) 칸 전체 기준으로 맞추면 아래로 밀려 보인다.
-             첫 줄 숫자 위 ~ 마지막 줄 숫자 아래 범위를 기준으로 잡는다) */}
+        {/* 로딩 스피너 - 달마다 주 수(4/5/6주)가 달라도 항상 같은 자리(달력 날짜 영역 정중앙)에 표시
+            숫자가 칸 위쪽에 붙어 있어서(dayCell paddingTop) 6줄 기준 첫 줄 숫자 위 ~ 마지막 줄 숫자 아래 범위의 가운데로 잡는다 */}
         {loading && (
           <View style={[styles.loadingSpinnerWrap, {
             top: gridTop + DAY_CELL_PAD_TOP,
-            height: (numWeeks - 1) * dayH + circleSize,
+            height: 5 * dayH + circleSize,
           }]}>
             <ActivityIndicator color={primary} size="small" />
           </View>
