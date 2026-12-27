@@ -54,7 +54,7 @@ export default function CoupleConnectScreen() {
     if (!inviteCode.trim() || !user) return
     setLoading(true)
     try {
-      await coupleApi.joinByCode(inviteCode.trim().toLowerCase(), user.id)
+      await coupleApi.joinByCode(inviteCode.trim().toLowerCase())
       await loadCouple(user.id)
       Alert.alert('🎉 연동 완료!', '파트너와 연결됐어요!', [
         { text: '시작하기', onPress: () => router.replace('/(tabs)') }
@@ -135,10 +135,10 @@ export default function CoupleConnectScreen() {
         </View>
       )}
 
-      {/* 테스트 모드 */}
-      <TouchableOpacity style={styles.testBtn} onPress={handleTestMode} disabled={loading}>
+      {/* 테스트 모드 — 개발 중(Expo Go)에만 표시, 출시 빌드에는 안 보임 */}
+      {__DEV__ && <TouchableOpacity style={styles.testBtn} onPress={handleTestMode} disabled={loading}>
         <Text style={styles.testBtnText}>🧪 혼자 테스트하기 (연동 건너뛰기)</Text>
-      </TouchableOpacity>
+      </TouchableOpacity>}
     </View>
   )
 }

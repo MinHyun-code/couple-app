@@ -120,25 +120,12 @@ export const coupleApi = {
     return data
   },
 
-  // 초대 코드로 연동
-  joinByCode: async (inviteCode: string, userId: string): Promise<Couple> => {
-    const { data: couple, error: findError } = await supabase
-      .from('couples')
-      .select('*')
-      .eq('invite_code', inviteCode)
-      .maybeSingle()
-    if (findError || !couple) throw new Error('유효하지 않은 초대 코드예요.')
-    if (couple.status === 'active') throw new Error('이미 사용된 초대 코드예요.')
-    if (couple.user1_id === userId) throw new Error('본인의 초대 코드는 사용할 수 없어요.')
-
-    const { data, error } = await supabase
-      .from('couples')
-      .update({ user2_id: userId, status: 'active' })
-      .eq('id', couple.id)
-      .select()
-      .maybeSingle()
-    if (error || !data) throw new Error('커플 연동에 실패했어요. 다시 시도해주세요.')
-    return data
+  // 초대 코드로 연동 — 서버 함수(join_couple, migration 011)가 코드 확인·연결을 한 번에 처리
+  // (남의 대기 중인 커플을 조회·수정할 수 없도록 couples 정책은 당사자만 허용)
+  joinByCode: async (inviteCode: string): Promise<Couple> => {
+    const { data, error } = await supabase.rpc('join_couple', { p_code: inviteCode })
+    if (error) throw new Error(error.message || '커플 연동에 실패했어요. 다시 시도해주세요.')
+    return data as Couple
   },
 
   // 내 커플 조회

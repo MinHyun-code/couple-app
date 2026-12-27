@@ -163,7 +163,8 @@ couple-app/
 
 ### DB 테이블 (Supabase)
 `users`, `couples`, `calendar_events`, `date_ideas`, `characters`, `character_items`, `event_media`, `messages` — 모두 RLS 적용, 같은 커플만 조회 가능.
-Storage 버킷: `avatars`(프로필 사진), `event-images`(일정 사진) — **public 버킷이어야 함**, 마이그레이션에는 없음(대시보드에서 수동 생성).
+Storage 버킷: `avatars`(프로필 사진), `event-images`(일정 사진) — **public 버킷이어야 함**(앱이 공개 URL로 표시), 버킷 생성은 대시보드에서 수동. 접근 정책은 `011_security_hardening.sql`: 목록 조회·업로드는 본인 폴더(`avatars/<user id>`) / 내 커플 일정 폴더(`event-images/<event id>`)만.
+초대 코드 연동은 RPC `join_couple(p_code)` (SECURITY DEFINER) — `couples`는 당사자만 조회·수정 가능 (011).
 
 ---
 
@@ -386,9 +387,9 @@ eas build --profile production --platform ios --auto-submit   # 빌드 후 App S
 ### 다음에 할 일 (우선순위 순)
 0. App Store 출시: 4-7 체크리스트 진행. 소셜 로그인 설정(4-6) → 두 사람 모두 로그인 연결 관리에서 소셜 계정 연결. 이메일·비밀번호 로그인은 **심사용 데모 계정 때문에 남겨둠** (가입 탭만 숨기는 건 가능). 관리자 웹(`../couple-admin`)은 비밀번호 로그인이라 이메일 로그인 제거 전에 이메일 링크 로그인 등으로 바꿔야 함
 1. EAS production 환경에 `SUPABASE_URL`, `SUPABASE_ANON_KEY` 등록 (4-2 참고) → TestFlight 빌드로 잠금화면 위젯(하트 포함) 확인 — 환경 변수 없이 빌드하면 앱이 켜지자마자 종료됨
-2. RLS 보강 (pending 커플 조회는 초대 코드 RPC로 대체, event_media insert 시 커플 확인 등) — 저장소가 public이 되어 우선순위 올림
+2. ~~RLS 보강~~ → `011_security_hardening.sql`로 처리 (초대 코드 RPC, couples 당사자만, Storage 목록 조회 차단, event_media insert 커플 확인). **운영 DB에서 실행 필요 — 실행 후엔 빌드 25 이하에서 초대 코드 연동 불가**
 3. 운영 DB에서 `009` 실행 여부와 기존 컬럼 정의 확인 (Supabase Table Editor에서 `calendar_events` 컬럼 확인)
-4. Storage 버킷/정책을 SQL로 문서화
+4. Storage 버킷 생성도 SQL로 문서화 (정책은 011에 있음)
 5. `npx tsc --noEmit` 에러 정리 (7번 알려진 문제 5 참고 — 전부 타입 선언 문제)
 6. iOS/Android 위젯 실기기 동작 확인
 7. 캐릭터·일정별 영상 공유 기능: 살릴지 제거할지 결정 후 정리, 미사용 패키지 제거
@@ -397,7 +398,7 @@ eas build --profile production --platform ios --auto-submit   # 빌드 후 App S
 ### 확인 필요 항목
 - 이전 세션에서의 실제 요청 내용·순서·사용자 지적 사항(코딩 규칙 등) — 기록 없음
 - 운영 DB의 `is_recurring` / `icon` / `date_idea_id` 컬럼 정의가 `009`와 같은지, `009`를 실행했는지
-- `avatars` / `event-images` 버킷의 public 여부와 업로드 정책
+- `avatars` / `event-images` 버킷이 public인지 (011 실행 전에는 공개 키로 파일 목록까지 조회됐음 — 2026-12-27 확인)
 - 캐릭터 탭을 숨긴 이유와 향후 계획 (❌ 취소인지 ⏳ 보류인지)
 - 일정별 유튜브/인스타 영상 공유(`MediaPlayerScreen`)를 버킷리스트 릴스로 대체한 것인지
 - 소셜 로그인 각 콘솔·Supabase 설정 완료 여부 (4-6), 네이버 커스텀 제공자가 Edge Function userinfo로 실제 로그인되는지 실기기 확인
