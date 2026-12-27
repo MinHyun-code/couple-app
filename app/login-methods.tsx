@@ -33,7 +33,6 @@ export default function LoginMethodsScreen() {
   useEffect(() => { load() }, [load])
 
   const identityOf = (provider: string) => identities?.find(i => i.provider === provider)
-  const emailIdentity = identityOf('email')
   const canUnlink = (identities?.length ?? 0) > 1
 
   const handleLink = async (provider: SocialProvider) => {
@@ -71,8 +70,6 @@ export default function LoginMethodsScreen() {
     ])
   }
 
-  const identityEmail = (i?: UserIdentity) => (i?.identity_data?.email as string | undefined) ?? null
-
   return (
     <View style={styles.container}>
       <View style={[styles.header, { paddingTop: TOP_PAD }]}>
@@ -102,7 +99,7 @@ export default function LoginMethodsScreen() {
                   <View style={styles.rowText}>
                     <Text style={styles.rowTitle}>{p.name}</Text>
                     <Text style={styles.rowSub} numberOfLines={1}>
-                      {linked ? (identityEmail(linked) ?? '연결됨') : '연결 안 됨'}
+                      {linked ? '연결됨' : '연결 안 됨'}
                     </Text>
                   </View>
                   {busy === p.id ? (
@@ -126,25 +123,9 @@ export default function LoginMethodsScreen() {
               )
             })}
 
-            {emailIdentity && (
-              <View style={styles.row}>
-                <View style={[styles.badge, { backgroundColor: '#F2F2F2' }]}>
-                  <Text style={[styles.badgeText, { color: '#888' }]}>@</Text>
-                </View>
-                <View style={styles.rowText}>
-                  <Text style={styles.rowTitle}>이메일·비밀번호</Text>
-                  <Text style={styles.rowSub} numberOfLines={1}>{identityEmail(emailIdentity) ?? '연결됨'}</Text>
-                </View>
-              </View>
-            )}
           </View>
         )}
 
-        {emailIdentity && (
-          <Text style={styles.note}>
-            이메일·비밀번호 로그인은 곧 없어질 예정이에요. 소셜 계정을 하나 이상 연결해 두세요.
-          </Text>
-        )}
       </ScrollView>
     </View>
   )
@@ -175,5 +156,4 @@ const styles = StyleSheet.create({
   linkBtn: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 10 },
   linkText: { fontFamily: FONT_HEADING, fontSize: 14, fontWeight: '700', color: '#fff' },
   unlinkText: { fontFamily: FONT_HEADING, fontSize: 14, color: '#bbb', textDecorationLine: 'underline' },
-  note: { fontFamily: FONT_HEADING, fontSize: 13, color: '#bbb', lineHeight: 19 },
 })

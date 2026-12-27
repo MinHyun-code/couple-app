@@ -25,7 +25,7 @@
 | 개인정보처리방침 | ✅ 앱 안 화면(로그인 화면 하단·프로필 탭) + App Store Connect용 웹 페이지 `docs/privacy-policy.html` (`npm run privacy:html`로 `src/lib/privacyPolicy.ts`에서 생성) | `app/privacy.tsx`, `src/lib/privacyPolicy.ts` |
 | Apple 로그인 (iOS) | ✅ 코드 완료 / ⏳ Supabase·Apple 설정 필요 (4-6) — App Store 심사 4.8 대응. 웹 창 대신 기기 Apple 로그인 시트(`expo-apple-authentication`) → ID 토큰을 `signInWithIdToken`으로 전달. 로그인 화면 맨 위 공식 버튼, 로그인 연결 관리에서도 연결 가능 | `src/lib/socialAuth.ts`, `LoginScreen.tsx` |
 | 소셜 로그인 (카카오·네이버·구글) | ✅ 코드 완료 / ⏳ 각 개발자 콘솔·Supabase 설정 필요 (4-6) — 시스템 로그인 창(`expo-web-browser`)으로 Supabase OAuth, Expo Go에서도 동작. 네이버는 커스텀 제공자 `custom:naver` + Edge Function `naver-userinfo` | `src/lib/socialAuth.ts`, `LoginScreen.tsx`, `supabase/functions/naver-userinfo` |
-| 통합 로그인 (로그인 연결 관리) | ✅ 이메일이 같으면 Supabase가 자동으로 같은 계정으로 합침. 다르면 프로필 > 로그인 연결 관리에서 [연결] (`linkIdentity`) → 연결된 어느 방법으로든 같은 계정. 방법이 2개 이상이면 해제 가능 | `app/login-methods.tsx` |
+| 통합 로그인 (로그인 연결 관리) | ✅ 이메일이 같으면 Supabase가 자동으로 같은 계정으로 합침. 다르면 프로필 > 로그인 연결 관리에서 [연결] (`linkIdentity`) → 연결된 어느 방법으로든 같은 계정. 방법이 2개 이상이면 해제 가능. 화면에는 "연결됨/연결 안 됨"만 보이고 연결된 이메일 주소·이메일 로그인 줄은 표시하지 않음 | `app/login-methods.tsx` |
 
 ### 커플 연동
 | 기능 | 상태 | 위치 |
