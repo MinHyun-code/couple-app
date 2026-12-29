@@ -1,5 +1,5 @@
-import React, { useState, useCallback } from 'react'
-import { View, Text, TouchableOpacity, Pressable, StyleSheet, FlatList, Modal, Alert } from 'react-native'
+import React, { useState, useCallback, useEffect } from 'react'
+import { View, Text, TouchableOpacity, Pressable, StyleSheet, FlatList, Modal, Dimensions } from 'react-native'
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
@@ -8,7 +8,7 @@ import { ko } from 'date-fns/locale'
 import EventDetail, { CONTENT_PAD } from '../../src/components/EventDetail'
 import EventDetailSkeleton from '../../src/components/EventDetailSkeleton'
 import { calendarApi } from '../../src/lib/api'
-import { useCoupleStore, useThemeStore } from '../../src/store'
+import { useCoupleStore, useThemeStore, useViewedDateStore } from '../../src/store'
 import { FONT_HEADING, THEMES } from '../../src/theme'
 import type { CalendarEvent, EventCategory } from '../../src/types'
 
@@ -17,27 +17,88 @@ const NEW_EVENT_TYPES: { cat: EventCategory; label: string }[] = [
   { cat: 'anniversary', label: '기념일' },
 ]
 
-// 캘린더에서 날짜를 눌렀을 때: 그날 일정을 상세 화면 모양으로 최근 등록순으로 보여준다
-export default function DayScreen() {
-  const { date } = useLocalSearchParams<{ date: string }>()
+// 좌우로 넘길 수 있는 범위: 누른 날짜 기준 앞뒤 10년
+const RANGE = 3650
+const PAGES = Array.from({ length: RANGE * 2 + 1 }, (_, i) => i)
+const SCREEN_W = Dimensions.get('window').width
+
+// 하루치 일정 (좌우로 넘기는 페이지 하나) — 최근 등록순
+function DayPage({ date, primary }: { date: string; primary: string }) {
   const router = useRouter()
   const insets = useSafeAreaInsets()
   const coupleId = useCoupleStore(s => s.couple?.id)
-  const primary = THEMES[useThemeStore(s => s.themeKey)].color
   const [events, setEvents] = useState<CalendarEvent[] | null>(null)
-  const [catPickerVisible, setCatPickerVisible] = useState(false)
+  const [failed, setFailed] = useState(false)
 
   // 등록·수정하고 돌아왔을 때도 다시 불러온다
   const load = useCallback(async () => {
-    if (!coupleId || !date) return
+    if (!coupleId) return
+    setFailed(false)
     try {
       setEvents(await calendarApi.getByDate(coupleId, date))
-    } catch (e: any) {
-      setEvents(prev => prev ?? [])
-      Alert.alert('오류', e.message)
+    } catch {
+      // 앞뒤 날짜도 미리 불러오므로 알림창 대신 페이지 안에 표시 (이미 보이던 일정은 유지)
+      setFailed(true)
     }
   }, [coupleId, date])
   useFocusEffect(useCallback(() => { load() }, [load]))
+
+  if (events === null) {
+    return (
+      <View style={styles.page}>
+        {failed ? (
+          <View style={styles.center}>
+            <Text style={styles.emptyText}>일정을 불러오지 못했어요</Text>
+            <TouchableOpacity style={[styles.emptyBtn, { backgroundColor: primary }]} onPress={load}>
+              <Text style={styles.emptyBtnText}>다시 시도</Text>
+            </TouchableOpacity>
+          </View>
+        ) : <EventDetailSkeleton />}
+      </View>
+    )
+  }
+
+  return (
+    <FlatList
+      style={styles.page}
+      data={events}
+      keyExtractor={item => item.id}
+      contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]}
+      ItemSeparatorComponent={() => <View style={styles.divider} />}
+      ListEmptyComponent={
+        <View style={styles.center}>
+          <Text style={styles.emptyText}>이 날의 추억을 남겨보세요 💌</Text>
+        </View>
+      }
+      renderItem={({ item }) => (
+        <EventDetail
+          event={item}
+          onEdit={() => router.push(`/event/${item.id}?edit=1` as any)}
+          onDeleted={() => setEvents(prev => prev?.filter(e => e.id !== item.id) ?? null)}
+        />
+      )}
+    />
+  )
+}
+
+// 캘린더에서 날짜를 눌렀을 때: 그날 일정을 상세 화면 모양으로 보여주고, 좌우로 넘기면 이전날/다음날
+export default function DayScreen() {
+  const { date: startDate } = useLocalSearchParams<{ date: string }>()
+  const router = useRouter()
+  const insets = useSafeAreaInsets()
+  const primary = THEMES[useThemeStore(s => s.themeKey)].color
+  const [index, setIndex] = useState(RANGE)
+  const [catPickerVisible, setCatPickerVisible] = useState(false)
+
+  const dateAt = useCallback((i: number) => {
+    const [y, m, d] = startDate.split('-').map(Number)
+    return format(new Date(y, m - 1, d + i - RANGE), 'yyyy-MM-dd')
+  }, [startDate])
+  const date = dateAt(index)
+
+  // 뒤로 가면 캘린더가 지금 보고 있는 날짜의 달을 보여주도록 알려둔다
+  const setViewedDate = useViewedDateStore(s => s.setViewedDate)
+  useEffect(() => { setViewedDate(date) }, [date, setViewedDate])
 
   const goToCreate = (cat: EventCategory) => {
     setCatPickerVisible(false)
@@ -56,31 +117,22 @@ export default function DayScreen() {
         </TouchableOpacity>
       </View>
 
-      {events === null ? (
-        <EventDetailSkeleton />
-      ) : (
-        <FlatList
-          data={events}
-          keyExtractor={item => item.id}
-          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]}
-          ItemSeparatorComponent={() => <View style={styles.divider} />}
-          ListEmptyComponent={
-            <View style={styles.center}>
-              <Text style={styles.emptyText}>이 날의 일정이 없어요 💫</Text>
-              <TouchableOpacity style={[styles.emptyBtn, { backgroundColor: primary }]} onPress={() => setCatPickerVisible(true)}>
-                <Text style={styles.emptyBtnText}>+ 일정 추가</Text>
-              </TouchableOpacity>
-            </View>
-          }
-          renderItem={({ item }) => (
-            <EventDetail
-              event={item}
-              onEdit={() => router.push(`/event/${item.id}?edit=1` as any)}
-              onDeleted={() => setEvents(prev => prev?.filter(e => e.id !== item.id) ?? null)}
-            />
-          )}
-        />
-      )}
+      {/* 사진이 여러 장이면 사진 위에서는 사진이 먼저 넘어간다 (안쪽 가로 스크롤 우선) */}
+      <FlatList
+        style={styles.flex1}
+        data={PAGES}
+        keyExtractor={String}
+        horizontal
+        pagingEnabled
+        showsHorizontalScrollIndicator={false}
+        initialScrollIndex={RANGE}
+        getItemLayout={(_, i) => ({ length: SCREEN_W, offset: SCREEN_W * i, index: i })}
+        initialNumToRender={1}
+        maxToRenderPerBatch={2}
+        windowSize={3}
+        onMomentumScrollEnd={e => setIndex(Math.round(e.nativeEvent.contentOffset.x / SCREEN_W))}
+        renderItem={({ item }) => <DayPage date={dateAt(item)} primary={primary} />}
+      />
 
       {/* 추가할 일정 종류 선택 */}
       <Modal visible={catPickerVisible} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setCatPickerVisible(false)}>
@@ -103,6 +155,9 @@ export default function DayScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#fff' },
+  flex1: { flex: 1 },
+  // 가로 목록 안이라 flex를 주면 폭이 무시됨 → 폭만 고정 (높이는 자동으로 꽉 참)
+  page: { width: SCREEN_W },
   header: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingHorizontal: 14, paddingBottom: 8, backgroundColor: '#fff',

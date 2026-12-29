@@ -4,12 +4,14 @@ import {
   Animated, Easing, LayoutChangeEvent,
   PanResponder, Dimensions, ActivityIndicator, Modal
 } from 'react-native'
+import Reanimated, { FadeIn } from 'react-native-reanimated'
 import { Image } from 'expo-image'
 import { useRouter, useFocusEffect } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { format, differenceInCalendarDays } from 'date-fns'
+import { SkeletonBlock } from '../components/EventDetailSkeleton'
 import { calendarApi } from '../lib/api'
-import { useCoupleStore, useThemeStore } from '../store'
+import { useCoupleStore, useThemeStore, useViewedDateStore } from '../store'
 import type { CalendarEvent, EventCategory } from '../types'
 import { FONT_HEADING, THEMES } from '../theme'
 
@@ -172,14 +174,33 @@ export default function CalendarScreen() {
 
   // 날짜별 첫 번째 이미지 URL
   const imagesByDate = useMemo(() => {
-    const map: Record<string, string> = {}
+    const map: Record<string, { url: string; thumb: string | null }> = {}
     events.forEach(e => {
       if (map[e.event_date]) return // 이미 있으면 건너뜀
       const firstImg = e.media?.find(m => m.media_type === 'image')
-      if (firstImg) map[e.event_date] = firstImg.thumbnail_url ?? firstImg.url
+      if (firstImg) map[e.event_date] = { url: firstImg.url, thumb: firstImg.thumbnail_url }
     })
     return map
   }, [events])
+
+  // 사진이 하나씩 뜨지 않도록, 그 달 썸네일을 모두 받은 뒤 한꺼번에 보여준다
+  // (느린 네트워크에서는 최대 3초까지만 기다림. 다시 불러올 때는 보이던 사진을 유지)
+  const [shownImages, setShownImages] = useState<typeof imagesByDate>({})
+  useEffect(() => {
+    const images = Object.values(imagesByDate)
+    if (images.length === 0) { setShownImages(imagesByDate); return }
+    let cancelled = false
+    const reveal = () => {
+      if (cancelled) return
+      cancelled = true
+      setShownImages(imagesByDate)
+      // 선명한 원본은 썸네일을 띄운 다음에 받는다 (먼저 받으면 썸네일이 늦어짐)
+      Image.prefetch(images.map(i => i.url)).catch(() => {})
+    }
+    const timer = setTimeout(reveal, 3000)
+    Image.prefetch(images.map(i => i.thumb ?? i.url)).then(reveal, reveal)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [imagesByDate])
 
   const loadEvents = useCallback(async () => {
     if (!couple) return
@@ -187,8 +208,6 @@ export default function CalendarScreen() {
     try {
       const data = await calendarApi.getByMonth(couple.id, currentMonth.year, currentMonth.month)
       setEvents(data)
-      const urls = data.flatMap(e => e.media?.filter(m => m.media_type === 'image').map(m => m.url) ?? [])
-      if (urls.length > 0) Image.prefetch(urls)
     } catch {} finally {
       setLoading(false)
     }
@@ -208,6 +227,14 @@ export default function CalendarScreen() {
     const now = new Date()
     setCurrentMonth({ year: now.getFullYear(), month: now.getMonth() + 1 })
   }, []))
+
+  // 날짜별 일정 화면에서 다른 달로 넘기면 뒤에 있는 캘린더도 그 달로 미리 바꿔둔다 (돌아올 때 깜빡이지 않게)
+  const viewedDate = useViewedDateStore(s => s.viewedDate)
+  useEffect(() => {
+    if (!viewedDate) return
+    const [year, month] = viewedDate.split('-').map(Number)
+    setCurrentMonth(p => (p.year === year && p.month === month ? p : { year, month }))
+  }, [viewedDate])
 
   // 날짜를 누르면 그날 일정을 상세 화면 모양으로 보여주는 화면으로 이동
   const handleDayPress = useCallback((dateString: string) => {
@@ -347,12 +374,14 @@ export default function CalendarScreen() {
                       const isToday = !day.otherMonth && day.dateString === today
                       const dayCats = !day.otherMonth ? (categoriesByDate[day.dateString] ?? []) : []
                       const hasEvent = dayCats.length > 0
-                      const imgUrl = !day.otherMonth ? imagesByDate[day.dateString] : undefined
-                      const hasImg = !!imgUrl
+                      const img = !day.otherMonth ? shownImages[day.dateString] : undefined
+                      const photoPending = !img && !day.otherMonth && !!imagesByDate[day.dateString]
+                      const hasImg = !!img
                       const dayIcon = !day.otherMonth ? iconsByDate[day.dateString] : undefined
                       const milestone = !day.otherMonth ? milestonesByDate[day.dateString] : undefined
-                      const numColor = isToday ? primary
+                      const numColor = isToday && !hasImg ? primary
                         : milestone ? deep
+                        : hasImg ? '#fff'
                         : di === 0 && !day.otherMonth ? deep : di === 6 && !day.otherMonth ? primary
                         : day.otherMonth ? '#ddd' : '#3D2C3B'
                       return (
@@ -363,12 +392,28 @@ export default function CalendarScreen() {
                           disabled={day.otherMonth}
                           activeOpacity={0.75}
                         >
+                          {/* 사진을 받는 동안: 사진 자리가 왼쪽 위부터 물결처럼 은은하게 숨 쉰다 */}
+                          {photoPending && <SkeletonBlock style={styles.dayPhoto} delay={(wi + di) * 80} />}
+                          {/* 사진이 있는 날: 칸을 가득 채우고 날짜를 위에 얹음 (작은 썸네일 먼저 → 선명한 사진) */}
+                          {img && (
+                            <Reanimated.View entering={FadeIn.duration(350)} style={[styles.dayPhoto, isToday && { borderWidth: 2, borderColor: primary }]}>
+                              <Image
+                                source={{ uri: img.url }}
+                                placeholder={img.thumb ? { uri: img.thumb } : undefined}
+                                placeholderContentFit="cover"
+                                style={StyleSheet.absoluteFill}
+                                contentFit="cover"
+                                cachePolicy="memory-disk"
+                              />
+                              <View style={styles.dayPhotoDim} />
+                            </Reanimated.View>
+                          )}
                           <View style={[styles.circleWrap, milestone && { marginBottom: 4 }]}>
                             <View style={[styles.dayCircle, { width: circleSize, height: circleSize, borderRadius: circleSize / 2 },
                               milestone && { backgroundColor: soft },
-                              isToday && { borderWidth: 1.5, borderColor: primary },
+                              isToday && !hasImg && { borderWidth: 1.5, borderColor: primary },
                             ]}>
-                              <Text style={[styles.dayNum, { color: numColor }]}>{day.day}</Text>
+                              <Text style={[styles.dayNum, { color: numColor }, hasImg && !milestone && styles.dayNumOnPhoto]}>{day.day}</Text>
                             </View>
                           {milestone && (
                             <View style={[styles.milestonePill, { backgroundColor: deep, borderColor: bg }]}>
@@ -376,11 +421,8 @@ export default function CalendarScreen() {
                             </View>
                           )}
                           </View>
-                          {hasImg && (
-                            <Image source={{ uri: imgUrl }} style={styles.dayThumb} contentFit="cover" cachePolicy="memory-disk" />
-                          )}
-                          {dayIcon && !hasImg && <Text style={styles.dayIcon}>{dayIcon}</Text>}
-                          {hasEvent && !hasImg && !dayIcon && (
+                          {dayIcon && !hasImg && !photoPending && <Text style={styles.dayIcon}>{dayIcon}</Text>}
+                          {hasEvent && !hasImg && !photoPending && !dayIcon && (
                             <View style={styles.dotCluster}>
                               {dayCats.slice(0, 3).map((cat, ci) => (
                                 <View key={ci} style={[styles.clusterDot, { backgroundColor: cat === 'anniversary' ? deep : primary }]} />
@@ -487,7 +529,7 @@ const styles = StyleSheet.create({
   },
   navBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   navArrow: { fontFamily: FONT_HEADING, fontSize: 28, color: PINK },
-  monthText: { fontFamily: FONT_HEADING, fontSize: 18, fontWeight: '700', color: '#111' },
+  monthText: { fontFamily: FONT_HEADING, fontSize: 17, fontWeight: '700', color: '#111' },
   ddayRibbon: {
     height: CAL_RIBBON_H - 6, marginHorizontal: 8, marginBottom: 6, paddingHorizontal: 12,
     borderRadius: 12, borderWidth: 1, justifyContent: 'center', alignItems: 'center',
@@ -499,17 +541,13 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1, borderColor: '#f3f3f3',
     marginBottom: 4,
   },
-  weekdayText: { fontFamily: FONT_HEADING, flex: 1, textAlign: 'center', fontSize: 15, color: '#bbb' },
+  weekdayText: { fontFamily: FONT_HEADING, flex: 1, textAlign: 'center', fontSize: 12, color: '#bbb' },
   weekRow: { flexDirection: 'row' },
   dayCell: { flex: 1, alignItems: 'center', justifyContent: 'flex-start', paddingTop: DAY_CELL_PAD_TOP, overflow: 'hidden' },
-  dayCellImg: { borderRadius: 8, margin: 2 },
-  imgOverlay: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.38)' },
-  imgSelectOverlay: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(255,107,157,0.45)', borderRadius: 8 },
-  imgTodayBorder: { ...StyleSheet.absoluteFill, borderRadius: 8, borderWidth: 2, borderColor: 'rgba(255,255,255,0.9)' },
   dayCircle: { alignItems: 'center', justifyContent: 'center' },
   circleSelected: { backgroundColor: PINK },
   circleToday: { borderWidth: 1.5, borderColor: PINK },
-  dayNum: { fontFamily: FONT_HEADING, fontSize: 16, color: '#111' },
+  dayNum: { fontFamily: FONT_HEADING, fontSize: 14, color: '#111' },
   circleWrap: { alignItems: 'center' },
   milestonePill: {
     position: 'absolute', bottom: -6,
@@ -520,12 +558,13 @@ const styles = StyleSheet.create({
   dotCluster: { flexDirection: 'row', gap: 2.5, marginTop: 3 },
   clusterDot: { width: 4, height: 4, borderRadius: 2 },
   dayIcon: { fontSize: 17, marginTop: 1, lineHeight: 19 },
-  dayThumb: {
-    marginTop: 6, width: 26, height: 26, borderRadius: 8,
-    borderWidth: 1, borderColor: 'rgba(61,44,59,0.05)',
-    shadowColor: '#3D2C3B', shadowOpacity: 0.18, shadowRadius: 5, shadowOffset: { width: 0, height: 3 },
-    elevation: 3,
+  dayPhoto: {
+    position: 'absolute', top: 2, bottom: 2, left: 2, right: 2,
+    borderRadius: 10, overflow: 'hidden', backgroundColor: '#F3ECEF',
   },
+  // 밝은 사진 위에서도 날짜가 읽히도록 살짝 어둡게
+  dayPhotoDim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.2)' },
+  dayNumOnPhoto: { textShadowColor: 'rgba(0,0,0,0.55)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
 
   // ── FAB ──
   fab: {

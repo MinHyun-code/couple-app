@@ -6,7 +6,7 @@ import {
 } from 'react-native'
 import Animated, { useAnimatedKeyboard, useAnimatedStyle } from 'react-native-reanimated'
 import { Image } from 'expo-image'
-import EventDetail, { PhotoViewer, ANNIVERSARY_EMOJI, CONTENT_PAD, DATE_CAT_EMOJI } from '../../src/components/EventDetail'
+import EventDetail, { PhotoViewer, CONTENT_PAD, DATE_CAT_EMOJI } from '../../src/components/EventDetail'
 import EventDetailSkeleton from '../../src/components/EventDetailSkeleton'
 import SortablePhotoGrid, { type SortablePhoto } from '../../src/components/SortablePhotoGrid'
 import { useLocalSearchParams, useRouter } from 'expo-router'
@@ -25,8 +25,6 @@ import { PROVINCES, getRegionsByProvince, getRegionByCode, REGIONS } from '../..
 import type { Region } from '../../src/data/regions'
 
 const { width: SCREEN_W } = Dimensions.get('window')
-const ANNIVERSARY_ICONS = ['🎂', '💑', '💍', '🌹', '🎉', '❤️', '🥂', '🎁', '💝', '🫶', '🌸', '🎊', '✨', '🥰', '💕', '🌺', '🍾', '🕯️']
-
 const TOP_PAD = Platform.OS === 'ios' ? 56 : (StatusBar.currentHeight ?? 0) + 12
 
 const WEEKDAYS_SHORT = ['일', '월', '화', '수', '목', '금', '토']
@@ -324,6 +322,7 @@ export default function EventDetailScreen() {
   const openedForEdit = edit === '1'
 
   const insets = useSafeAreaInsets()
+  const headerTop = insets.top + 8 // 날짜별 일정 화면과 같은 높이
   const [event, setEvent] = useState<CalendarEvent | null>(null)
   const [loading, setLoading] = useState(!isNew)
   const [editing, setEditing] = useState(isNew || openedForEdit)
@@ -551,7 +550,7 @@ export default function EventDetailScreen() {
   if (loading) {
     return (
       <View style={styles.container}>
-        <View style={[styles.editHeader, { paddingTop: TOP_PAD }]}>
+        <View style={[styles.editHeader, { paddingTop: headerTop }]}>
           <TouchableOpacity onPress={() => router.back()} style={styles.editBackBtn} hitSlop={8}>
             <Ionicons name="chevron-back" size={28} color="#222" />
           </TouchableOpacity>
@@ -611,16 +610,24 @@ export default function EventDetailScreen() {
     <View style={styles.container}>
       {editing ? (
         <>
-          {/* ── 편집/등록 헤더: 뒤로 + 저장 ── */}
-          <View style={[styles.editHeader, { paddingTop: TOP_PAD }]}>
-            <TouchableOpacity onPress={() => router.back()} style={styles.editBackBtn} hitSlop={8}>
-              <Ionicons name="chevron-back" size={28} color="#222" />
+          {/* ── 편집/등록 헤더: 뒤로 + 날짜(눌러서 변경) + 저장 ── */}
+          <View style={[styles.editHeader, { paddingTop: headerTop }]}>
+            <View style={styles.editHeaderSide}>
+              <TouchableOpacity onPress={() => router.back()} style={styles.editBackBtn} hitSlop={8}>
+                <Ionicons name="chevron-back" size={28} color="#222" />
+              </TouchableOpacity>
+            </View>
+            <TouchableOpacity style={styles.editDateBtn} onPress={() => setDatePickerVisible(true)} hitSlop={8} activeOpacity={0.6} accessibilityLabel="날짜 변경">
+              <Text style={styles.viewHeaderDate} numberOfLines={1}>{format(new Date(eventDate), 'yyyy년 M월 d일 (E)', { locale: ko })}</Text>
+              <Ionicons name="chevron-down" size={16} color="#999" />
             </TouchableOpacity>
-            <TouchableOpacity onPress={handleSave} disabled={saving || !titleValid} hitSlop={8}>
-              <Text style={[styles.editSaveText, { color: titleValid && !saving ? primary : '#D5D5D5' }]}>
-                {saving ? '저장중...' : '저장'}
-              </Text>
-            </TouchableOpacity>
+            <View style={[styles.editHeaderSide, styles.editHeaderRight]}>
+              <TouchableOpacity onPress={handleSave} disabled={saving || !titleValid} hitSlop={8}>
+                <Text style={[styles.editSaveText, { color: titleValid && !saving ? primary : '#D5D5D5' }]}>
+                  {saving ? '저장중' : '저장'}
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
 
           {/* 키보드 높이를 UI 스레드에서 프레임 단위로 따라감 → 툴바가 키보드와 동시에 올라옴 */}
@@ -632,49 +639,6 @@ export default function EventDetailScreen() {
               keyboardDismissMode="interactive"
               scrollEnabled={!draggingPhoto}
             >
-              {/* 날짜 줄 */}
-              <TouchableOpacity style={styles.metaRow} onPress={() => setDatePickerVisible(true)} activeOpacity={0.6}>
-                {isAnniversary && (
-                  <View style={[styles.metaIcon, { backgroundColor: primary + '18' }]}>
-                    <Text style={styles.metaIconText}>{form.icon || ANNIVERSARY_EMOJI}</Text>
-                  </View>
-                )}
-                <Text style={styles.metaText}>{format(new Date(eventDate), 'yyyy년 M월 d일 (E)', { locale: ko })}</Text>
-                <Ionicons name="chevron-forward" size={16} color="#999" />
-              </TouchableOpacity>
-
-              {/* 기념일이면 아이콘·매년 반복 */}
-              {isAnniversary && (
-                <>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.iconScroll}>
-                    <View style={styles.iconRow}>
-                      {ANNIVERSARY_ICONS.map(emoji => (
-                        <TouchableOpacity
-                          key={emoji}
-                          style={[styles.iconChip, form.icon === emoji && { borderColor: primary, backgroundColor: primary + '18' }]}
-                          onPress={() => setForm(f => ({ ...f, icon: f.icon === emoji ? '' : emoji }))}
-                        >
-                          <Text style={styles.iconEmoji}>{emoji}</Text>
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-                  </ScrollView>
-                  <TouchableOpacity
-                    style={styles.recurringRow}
-                    onPress={() => setForm(f => ({ ...f, isRecurring: !f.isRecurring }))}
-                    activeOpacity={0.7}
-                  >
-                    <View style={styles.recurringInfo}>
-                      <Text style={styles.recurringLabel}>매년 반복</Text>
-                      <Text style={styles.recurringDesc}>매년 같은 날에 기념일로 표시돼요</Text>
-                    </View>
-                    <View style={[styles.toggle, form.isRecurring && { backgroundColor: primary }]}>
-                      <View style={[styles.toggleThumb, form.isRecurring && styles.toggleThumbOn]} />
-                    </View>
-                  </TouchableOpacity>
-                </>
-              )}
-
               {/* 제목 / 메모 - 테두리 없는 입력 */}
               <TextInput
                 style={styles.editTitleInput}
@@ -737,6 +701,19 @@ export default function EventDetailScreen() {
                 <Ionicons name={regionCode ? 'location' : 'location-outline'} size={20} color={regionCode ? primary : '#888'} />
                 <Text style={[styles.toolText, !!regionCode && { color: primary }]}>지역</Text>
               </TouchableOpacity>
+              {/* 기념일만: 매년 반복 (누르면 켜지고 테마 색으로 표시) */}
+              {isAnniversary && (
+                <TouchableOpacity
+                  style={styles.toolBtn}
+                  onPress={() => setForm(f => ({ ...f, isRecurring: !f.isRecurring }))}
+                  activeOpacity={0.7}
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: form.isRecurring }}
+                  accessibilityLabel="매년 반복"
+                >
+                  <Text style={[styles.toolText, form.isRecurring && { color: primary }]}>매년 반복</Text>
+                </TouchableOpacity>
+              )}
               <View style={styles.flex1} />
               {keyboardVisible && (
                 <TouchableOpacity onPress={Keyboard.dismiss} hitSlop={10}>
@@ -749,7 +726,7 @@ export default function EventDetailScreen() {
       ) : (
         <>
           {/* ── 조회 헤더 ── */}
-          <View style={[styles.editHeader, { paddingTop: TOP_PAD }]}>
+          <View style={[styles.editHeader, { paddingTop: headerTop }]}>
             <TouchableOpacity onPress={() => router.back()} style={styles.editBackBtn} hitSlop={8}>
               <Ionicons name="chevron-back" size={28} color="#222" />
             </TouchableOpacity>
@@ -861,14 +838,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14, paddingBottom: 8, backgroundColor: '#fff',
   },
   editBackBtn: { padding: 2 },
+  // 양쪽 폭을 같게 해서 날짜가 가운데 오게
+  editHeaderSide: { width: 60, alignItems: 'flex-start' },
+  editHeaderRight: { alignItems: 'flex-end' },
+  editDateBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
   viewHeaderDate: { fontFamily: FONT_HEADING, fontSize: 17, color: '#222' },
   viewHeaderSpacer: { width: 32 },
   editSaveText: { fontFamily: FONT_HEADING, fontSize: 17, fontWeight: '700', paddingHorizontal: 6 },
   editContent: { paddingHorizontal: CONTENT_PAD, paddingTop: 8, paddingBottom: 32, gap: 16 },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  metaIcon: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
-  metaIconText: { fontSize: 17 },
-  metaText: { fontFamily: FONT_HEADING, fontSize: 16, color: '#444' },
   editTitleInput: {
     fontFamily: FONT_HEADING, fontSize: 19, color: '#222',
     paddingVertical: 6, paddingHorizontal: 0, marginTop: 4,
@@ -888,21 +865,6 @@ const styles = StyleSheet.create({
   },
   toolBtn: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   toolText: { fontFamily: FONT_HEADING, fontSize: 15, color: '#666' },
-
-  // 아이콘 선택
-  iconScroll: { marginHorizontal: -CONTENT_PAD },
-  iconRow: { flexDirection: 'row', gap: 8, paddingHorizontal: CONTENT_PAD, paddingVertical: 4 },
-  iconChip: { width: 48, height: 48, borderRadius: 14, borderWidth: 1.5, borderColor: '#ececec', backgroundColor: '#fafafa', alignItems: 'center', justifyContent: 'center' },
-  iconEmoji: { fontSize: 24 },
-
-  // 매년 반복 토글
-  recurringRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f9f9f9', borderRadius: 14, padding: 16, gap: 12 },
-  recurringInfo: { flex: 1 },
-  recurringLabel: { fontFamily: FONT_HEADING, fontSize: 15, fontWeight: '600', color: '#333' },
-  recurringDesc: { fontFamily: FONT_HEADING, fontSize: 15, color: '#aaa', marginTop: 2 },
-  toggle: { width: 46, height: 26, borderRadius: 13, backgroundColor: '#ddd', justifyContent: 'center', paddingHorizontal: 3 },
-  toggleThumb: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#fff', shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 2, elevation: 2 },
-  toggleThumbOn: { alignSelf: 'flex-end' },
 
   // 피커 모달
   pickerWrap: { flex: 1, backgroundColor: '#fff' },

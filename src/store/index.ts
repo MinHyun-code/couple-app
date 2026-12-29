@@ -166,6 +166,14 @@ export const useCoupleStore = create<CoupleState>((set, get) => ({
 }))
 
 // ============================================================
+// 날짜별 일정 화면에서 보고 있는 날짜 (캘린더가 그 달로 따라가도록, 저장 안 함)
+// ============================================================
+export const useViewedDateStore = create<{ viewedDate: string | null; setViewedDate: (date: string) => void }>((set) => ({
+  viewedDate: null,
+  setViewedDate: (viewedDate) => set({ viewedDate }),
+}))
+
+// ============================================================
 // THEME STORE
 // ============================================================
 type ThemeState = {

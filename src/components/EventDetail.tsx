@@ -24,7 +24,6 @@ const PHOTO_CARD_H = Math.round((SCREEN_W - CONTENT_PAD * 2) * 0.9)
 
 // 일정은 '일반 일정'과 '기념일' 두 가지로만 보여준다
 // (예전에 저장된 여행·일상·특별 분류는 DB에 남아 있지만 화면에는 표시하지 않음)
-export const ANNIVERSARY_EMOJI = '🎂'
 export const DATE_CAT_EMOJI: Record<DateCategory, string> = {
   restaurant: '🍽️', travel: '✈️', activity: '🎯', movie: '🎬', home: '🏠', other: '💫'
 }
@@ -257,19 +256,14 @@ export default function EventDetail({ event, onEdit, onDeleted }: {
 
   return (
     <View style={styles.wrap}>
-      {/* 기념일 표시 (일반 일정에는 없음) */}
-      {isAnniversary && (
-        <View style={styles.metaRow}>
-          <View style={[styles.metaIcon, { backgroundColor: primary + '18' }]}>
-            <Text style={styles.metaIconText}>{event.icon || ANNIVERSARY_EMOJI}</Text>
-          </View>
-          <Text style={styles.metaSub}>기념일{event.is_recurring ? ' · 매년 반복' : ''}</Text>
-        </View>
-      )}
-
-      {/* 제목 + ··· (수정/삭제 메뉴) / 메모 */}
+      {/* (예전에 아이콘을 고른 기념일이면 아이콘) 제목 + ··· (수정/삭제 메뉴) / 메모 */}
       <View style={styles.viewBody}>
         <View style={styles.titleRow}>
+          {isAnniversary && !!event.icon && (
+            <View style={[styles.titleIcon, { backgroundColor: primary + '18' }]}>
+              <Text style={styles.titleIconText}>{event.icon}</Text>
+            </View>
+          )}
           <Text style={styles.title}>{event.title}</Text>
           <TouchableOpacity ref={moreBtnRef} onPress={openMenu} hitSlop={10} style={styles.moreBtn}>
             <Ionicons name="ellipsis-horizontal" size={20} color="#999" />
@@ -348,13 +342,11 @@ export default function EventDetail({ event, onEdit, onDeleted }: {
 
 const styles = StyleSheet.create({
   wrap: { gap: 16 },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  metaIcon: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
-  metaIconText: { fontSize: 17 },
-  metaSub: { fontFamily: FONT_HEADING, fontSize: 13, color: '#aaa' },
+  titleIcon: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  titleIconText: { fontSize: 17 },
   moreBtn: { padding: 4 },
   viewBody: { gap: 20, paddingTop: 4 },
-  titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   title: { flex: 1, fontFamily: FONT_HEADING, fontSize: 19, color: '#222' },
   desc: { fontFamily: FONT_HEADING, fontSize: 14, color: '#555', lineHeight: 22 },
   tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

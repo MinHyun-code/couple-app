@@ -1,6 +1,5 @@
-import React, { useState } from 'react'
+import React from 'react'
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native'
-import * as Clipboard from 'expo-clipboard'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Image } from 'expo-image'
 import { useRouter } from 'expo-router'
@@ -18,8 +17,7 @@ export default function ProfileScreen() {
   const { themeKey, setTheme } = useThemeStore()
   const insets = useSafeAreaInsets()
   const theme = THEMES[themeKey]
-  const { color: primary, soft, deep, bg } = theme
-  const [copied, setCopied] = useState(false)
+  const { color: primary, soft, bg } = theme
 
   const daysTogether = couple?.anniversary
     ? Math.floor((new Date().getTime() - new Date(couple.anniversary).getTime()) / (1000 * 60 * 60 * 24)) + 1
@@ -71,24 +69,6 @@ export default function ProfileScreen() {
           )}
         </View>
       )}
-
-      {/* 초대 코드 */}
-      <View style={styles.section}>
-        <Text style={styles.sectionLabel}>초대 코드</Text>
-        <View style={[styles.codeRow, { borderColor: primary + '55' }]}>
-          <Text style={[styles.code, { color: deep }]}>{couple?.invite_code ?? '-'}</Text>
-          <TouchableOpacity
-            style={[styles.copyBtn, { backgroundColor: soft }]}
-            onPress={async () => {
-              await Clipboard.setStringAsync(couple?.invite_code ?? '')
-              setCopied(true)
-              setTimeout(() => setCopied(false), 1800)
-            }}
-          >
-            <Text style={[styles.copyBtnText, { color: deep }]}>{copied ? '복사됨 ✓' : '복사'}</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
 
       {/* 테마 */}
       <View style={styles.section}>
@@ -174,16 +154,6 @@ const styles = StyleSheet.create({
     shadowColor: '#3D2C3B', shadowOpacity: 0.04, shadowRadius: 8, elevation: 2,
   },
   sectionLabel: { fontFamily: FONT_HEADING, fontSize: 14, fontWeight: '700', color: '#B6A8A2', textTransform: 'uppercase', letterSpacing: 0.8 },
-
-  // 초대 코드
-  codeRow: {
-    borderWidth: 1.5, borderStyle: 'dashed', borderRadius: 14,
-    paddingVertical: 14, paddingHorizontal: 16,
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-  },
-  code: { fontFamily: FONT_HEADING, fontSize: 22, letterSpacing: 4 },
-  copyBtn: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 },
-  copyBtnText: { fontFamily: FONT_HEADING, fontSize: 15, fontWeight: '700' },
 
   // 테마
   themeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

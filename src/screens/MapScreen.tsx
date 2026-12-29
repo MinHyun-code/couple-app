@@ -1,27 +1,77 @@
-import React, { useState, useCallback, useMemo, useRef } from 'react'
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet, FlatList, Pressable,
-  ActivityIndicator, Keyboard, LayoutChangeEvent, Animated, Dimensions, PanResponder
+  ActivityIndicator, Keyboard, LayoutChangeEvent, GestureResponderEvent, Animated, Dimensions, PanResponder
 } from 'react-native'
-import { ResumableZoom, fitContainer, type ResumableZoomRefType, type TapGestureEvent, type PanGestureEvent } from 'react-native-zoom-toolkit'
+import { ResumableZoom, fitContainer, type ResumableZoomRefType, type PanGestureEvent } from 'react-native-zoom-toolkit'
 import type { GestureStateChangeEvent, LongPressGestureHandlerEventPayload } from 'react-native-gesture-handler'
+import { useSharedValue } from 'react-native-reanimated'
 import Svg, { Path } from 'react-native-svg'
 import { useRouter, useFocusEffect } from 'expo-router'
 import { format } from 'date-fns'
 import { ko } from 'date-fns/locale'
 import { calendarApi } from '../lib/api'
 import { useCoupleStore, useThemeStore } from '../store'
-import { REGIONS, REGION_VIEWBOX, REGION_VIEWBOX_SIZE, getRegionBBox, findRegionAtPoint, type Region } from '../data/regions'
+import { REGIONS, REGION_VIEWBOX, REGION_VIEWBOX_SIZE, getRegionBBox, findRegionAtPoint, warmUpRegionRings, type Region } from '../data/regions'
+import MapTiles, { type MapTilesRef, type MapView } from '../components/MapTiles'
 import type { CalendarEvent } from '../types'
 import { FONT_HEADING, THEMES } from '../theme'
 
 const MAX_SCALE = 8
 const SCREEN_H = Dimensions.get('window').height
-// 배율에 따라 두 값 사이를 선형 보간 (최대 축소 -> 최대 확대)
-const STROKE_WIDTH_AT_MIN_ZOOM = 0.3
-const STROKE_WIDTH_AT_MAX_ZOOM = 0.55
-const SELECTED_STROKE_WIDTH_AT_MIN_ZOOM = 1.8
-const SELECTED_STROKE_WIDTH_AT_MAX_ZOOM = 0.55
+// 화면에 실제로 보이는 선 굵기(pt). 배율에 따라 두 값 사이를 선형 보간 (최대 축소 -> 최대 확대)
+const STROKE_AT_MIN_ZOOM = 0.3
+const STROKE_AT_MAX_ZOOM = 0.5
+const SELECTED_STROKE_AT_MIN_ZOOM = 1.8
+const SELECTED_STROKE_AT_MAX_ZOOM = 1.2
+
+const strokesAt = (scale: number) => {
+  const progress = (scale - 1) / (MAX_SCALE - 1)
+  return {
+    strokeWidth: STROKE_AT_MIN_ZOOM + (STROKE_AT_MAX_ZOOM - STROKE_AT_MIN_ZOOM) * progress,
+    selectedStrokeWidth: SELECTED_STROKE_AT_MIN_ZOOM + (SELECTED_STROKE_AT_MAX_ZOOM - SELECTED_STROKE_AT_MIN_ZOOM) * progress,
+  }
+}
+
+// 전체 지도는 2배 크기로 그려 두고 줄여서 보여준다 (손가락으로 움직이는 동안 덜 흐리게)
+const BASE_RESOLUTION = 2
+
+// 지역 도형들. 확대/이동으로 화면이 다시 그려질 때 바뀐 게 없으면 건너뛰도록 memo
+const RegionPaths = React.memo(function RegionPaths({ regions, eventsByRegion, primary, deep, strokeWidth, selected, selectedStrokeWidth }: {
+  regions: Region[]
+  eventsByRegion: Record<string, CalendarEvent[]>
+  primary: string
+  deep: string
+  strokeWidth: number
+  selected: Region | null
+  selectedStrokeWidth: number
+}) {
+  return (
+    <>
+      {regions.map(r => (
+        <Path
+          key={r.code}
+          d={r.d}
+          fill={eventsByRegion[r.code]?.length ? primary : '#E7E1DC'}
+          stroke="#fff"
+          strokeWidth={strokeWidth}
+          strokeLinejoin="round"
+          vectorEffect="non-scaling-stroke"
+        />
+      ))}
+      {selected && (
+        <Path
+          d={selected.d}
+          fill="none"
+          stroke={deep}
+          strokeWidth={selectedStrokeWidth}
+          strokeLinejoin="round"
+          vectorEffect="non-scaling-stroke"
+        />
+      )}
+    </>
+  )
+})
 
 export default function MapScreen() {
   const router = useRouter()
@@ -29,15 +79,39 @@ export default function MapScreen() {
   const coupleId = couple?.id
   const { color: primary, deep, bg } = THEMES[useThemeStore(s => s.themeKey)]
   const zoomRef = useRef<ResumableZoomRefType>(null)
-  const [settledScale, setSettledScale] = useState(1)
-  // 확대/축소 도중에는 굵기를 바꾸지 않고, 제스처(관성 스크롤 포함)가 완전히 멈춘 뒤 한 번만 반영
-  const handleGestureEnd = () => {
-    const scale = zoomRef.current?.getState().scale ?? 1
-    setSettledScale(scale)
+  // 확대는 이미 그려진 그림을 늘리는 방식이라 선이 흐려지고 깨진다.
+  // 그래서 배율이 정해지면 화면 해상도의 조각으로 그린 MapTiles를 위에 덮는다.
+  const tilesRef = useRef<MapTilesRef>(null)
+  useEffect(() => warmUpRegionRings(), [])
+  const [settled, setSettled] = useState<MapView>({ scale: 1, translateX: 0, translateY: 0 })
+  const settledScale = settled.scale
+  const live = useSharedValue<MapView>({ scale: 1, translateX: 0, translateY: 0 })
+  const handleZoomUpdate = (state: MapView) => {
+    'worklet'
+    live.value = { scale: state.scale, translateX: state.translateX, translateY: state.translateY }
   }
-  const zoomProgress = (settledScale - 1) / (MAX_SCALE - 1)
-  const strokeWidth = STROKE_WIDTH_AT_MIN_ZOOM + (STROKE_WIDTH_AT_MAX_ZOOM - STROKE_WIDTH_AT_MIN_ZOOM) * zoomProgress
-  const selectedStrokeWidth = SELECTED_STROKE_WIDTH_AT_MIN_ZOOM + (SELECTED_STROKE_WIDTH_AT_MAX_ZOOM - SELECTED_STROKE_WIDTH_AT_MIN_ZOOM) * zoomProgress
+  // 확대 애니메이션이 끝나면 그 배율로 새로 그린다. 이동은 MapTiles가 알아서 처리
+  const redrawTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const cancelRedraw = () => {
+    if (redrawTimer.current) clearTimeout(redrawTimer.current)
+    redrawTimer.current = null
+  }
+  const scheduleRedraw = (delay: number) => {
+    cancelRedraw()
+    redrawTimer.current = setTimeout(redrawSharpMap, delay)
+  }
+  useEffect(() => cancelRedraw, [])
+  const redrawSharpMap = () => {
+    const state = zoomRef.current?.getState()
+    if (!state) return
+    tilesRef.current?.settle({ scale: state.scale, translateX: state.translateX, translateY: state.translateY })
+  }
+  const handleSettled = (view: MapView) =>
+    setSettled(prev => (Math.abs(prev.scale - view.scale) < 0.001 ? prev : view))
+
+  const { strokeWidth, selectedStrokeWidth } = strokesAt(settledScale)
+  // 전체 지도는 배율만큼 늘어나면서 선도 같이 굵어지므로 그만큼 나눠서 그린다
+  const baseStrokeRatio = BASE_RESOLUTION / settledScale
 
   const [events, setEvents] = useState<CalendarEvent[]>([])
   const [loading, setLoading] = useState(false)
@@ -68,6 +142,8 @@ export default function MapScreen() {
     })
     return map
   }, [events])
+
+  const filledCodes = useMemo(() => new Set(Object.keys(eventsByRegion)), [eventsByRegion])
 
   const searchResults = useMemo(() => {
     const q = searchText.trim()
@@ -154,7 +230,7 @@ export default function MapScreen() {
     if (region) openSheet(region)
   }, [fittedSize.width, mapOrigin, openSheet])
 
-  const handleMapTap = (e: TapGestureEvent) => selectRegionAt(e.absoluteX, e.absoluteY)
+  const handleMapTap = (e: GestureResponderEvent) => selectRegionAt(e.nativeEvent.pageX, e.nativeEvent.pageY)
 
   // ResumableZoom 내부에서 팬(pan) 제스처가 탭보다 먼저 활성화되면서 탭이 씹히는 경우가 있어,
   // 이동량이 거의 없는 팬 종료도 탭으로 취급해 지역 선택을 보정한다.
@@ -163,12 +239,11 @@ export default function MapScreen() {
   const handlePanEnd = (e: PanGestureEvent) => {
     const moved = Math.abs(e.translationX) + Math.abs(e.translationY)
     if (moved < 20) selectRegionAt(e.absoluteX, e.absoluteY)
+    const state = zoomRef.current?.getState()
+    if (state) tilesRef.current?.prepareFling(state, e.velocityX, e.velocityY)
   }
 
-  // 내부 tap 제스처는 250ms 안에 손을 떼야만 인식되는데(라이브러리 고정값),
-  // 확대해서 정밀하게 누를 때는 그보다 오래 눌리는 경우가 많아 tap도, (움직임이 있는) pan도
-  // 아무것도 인식되지 않고 터치가 그냥 씹히는 구간이 생긴다.
-  // longPressDuration을 tap의 250ms 바로 위로 낮춰서 그 사각지대를 롱프레스로 메운다.
+  // 조금 오래 누르면 Pressable 대신 라이브러리의 롱프레스가 터치를 가져가므로 그것도 탭으로 취급한다.
   const handleMapLongPress = (e: GestureStateChangeEvent<LongPressGestureHandlerEventPayload>) =>
     selectRegionAt(e.absoluteX, e.absoluteY)
 
@@ -183,9 +258,14 @@ export default function MapScreen() {
     const targetScale = Math.min(Math.max(desiredSize / Math.max(regionSize, 1), 1.6), 4.5)
 
     zoomRef.current?.zoom(targetScale, { x: bbox.cx * childScale, y: bbox.cy * childScale })
-    // zoom()은 프로그래매틱 호출이라 제스처 콜백(onGestureEnd)이 발생하지 않으므로 여기서 직접 갱신
-    setSettledScale(targetScale)
+    // 확대 애니메이션(0.3초)이 끝난 뒤 새로 그린다
+    scheduleRedraw(380)
   }, [fittedSize.width, mapSize, openSheet])
+
+  const showWholeMap = () => {
+    zoomRef.current?.reset(true)
+    scheduleRedraw(380)
+  }
 
   const handleSelectSearch = (region: Region) => {
     Keyboard.dismiss()
@@ -238,37 +318,59 @@ export default function MapScreen() {
               <ResumableZoom
                 ref={zoomRef}
                 maxScale={MAX_SCALE}
-                onTap={handleMapTap}
+                pinchEnabled={false} // 확대는 지역 검색으로만
+                tapsEnabled={false} // 두 번 탭 확대도 같이 꺼지도록 끄고, 탭은 아래 Pressable이 받음
                 onPanEnd={handlePanEnd}
                 onLongPress={handleMapLongPress}
                 longPressDuration={260}
-                onGestureEnd={handleGestureEnd}
+                onUpdate={handleZoomUpdate}
               >
-                <Svg viewBox={REGION_VIEWBOX} width={fittedSize.width} height={fittedSize.height}>
-                  {REGIONS.map(r => {
-                    const has = !!eventsByRegion[r.code]?.length
-                    return (
-                      <Path
-                        key={r.code}
-                        d={r.d}
-                        fill={has ? primary : '#E7E1DC'}
-                        stroke="#fff"
-                        strokeWidth={strokeWidth}
-                        vectorEffect="non-scaling-stroke"
-                      />
-                    )
-                  })}
-                  {selectedRegion && (
-                    <Path
-                      d={selectedRegion.d}
-                      fill="none"
-                      stroke={deep}
-                      strokeWidth={selectedStrokeWidth}
-                      vectorEffect="non-scaling-stroke"
+                {/* 전체 지도. 확대/탭 좌표 계산은 이 크기를 기준으로 하므로 바깥 크기는 고정 */}
+                <Pressable style={fittedSize} onPress={handleMapTap}>
+                  <Svg
+                    pointerEvents="none"
+                    viewBox={REGION_VIEWBOX}
+                    width={fittedSize.width * BASE_RESOLUTION}
+                    height={fittedSize.height * BASE_RESOLUTION}
+                    style={{
+                      position: 'absolute',
+                      left: (fittedSize.width * (1 - BASE_RESOLUTION)) / 2,
+                      top: (fittedSize.height * (1 - BASE_RESOLUTION)) / 2,
+                      transform: [{ scale: 1 / BASE_RESOLUTION }],
+                    }}
+                  >
+                    <RegionPaths
+                      regions={REGIONS}
+                      eventsByRegion={eventsByRegion}
+                      primary={primary}
+                      deep={deep}
+                      strokeWidth={strokeWidth * baseStrokeRatio}
+                      selected={selectedRegion}
+                      selectedStrokeWidth={selectedStrokeWidth * baseStrokeRatio}
                     />
-                  )}
-                </Svg>
+                  </Svg>
+                </Pressable>
               </ResumableZoom>
+            )}
+            {/* 확대했을 때 위에 덮는 선명한 지도 (터치는 아래 지도가 받음) */}
+            {fittedSize.width > 0 && (
+              <MapTiles
+                ref={tilesRef}
+                live={live}
+                mapSize={mapSize}
+                fittedSize={fittedSize}
+                filledCodes={filledCodes}
+                selectedCode={selectedRegion?.code ?? null}
+                primary={primary}
+                deep={deep}
+                strokesAt={strokesAt}
+                onSettled={handleSettled}
+              />
+            )}
+            {settledScale > 1.01 && (
+              <TouchableOpacity style={styles.wholeMapButton} onPress={showWholeMap}>
+                <Text style={[styles.wholeMapText, { color: deep }]}>전체 지도</Text>
+              </TouchableOpacity>
             )}
           </View>
         </View>
@@ -294,7 +396,7 @@ export default function MapScreen() {
                   style={styles.eventCard}
                   onPress={() => { closeSheet(); router.push(`/event/${item.id}` as any) }}
                 >
-                  {item.category === 'anniversary' && <Text style={styles.eventEmoji}>{item.icon || '🎂'}</Text>}
+                  {item.category === 'anniversary' && !!item.icon && <Text style={styles.eventEmoji}>{item.icon}</Text>}
                   <View style={styles.eventBody}>
                     <Text style={styles.eventTitle} numberOfLines={1}>{item.title}</Text>
                     <Text style={styles.eventDate}>{format(new Date(item.event_date), 'yyyy년 M월 d일 (E)', { locale: ko })}</Text>
@@ -336,6 +438,12 @@ const styles = StyleSheet.create({
   },
   searchResultEmoji: { fontSize: 13 },
   searchResultText: { fontFamily: FONT_HEADING, fontSize: 14, color: '#333' },
+
+  wholeMapButton: {
+    position: 'absolute', top: 8, right: 8, paddingHorizontal: 14, paddingVertical: 9,
+    backgroundColor: '#fff', borderRadius: 14, borderWidth: 1.5, borderColor: '#f0ebe8',
+  },
+  wholeMapText: { fontFamily: FONT_HEADING, fontSize: 13 },
 
   mapWrap: {
     flex: 1, marginHorizontal: 12, marginBottom: 12, borderRadius: 18, overflow: 'hidden',
