@@ -1,10 +1,10 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
+import { AppState } from 'react-native'
 import { Stack, useRouter } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { useFonts } from 'expo-font'
 import * as Notifications from 'expo-notifications'
-import type { User as SupabaseUser } from '@supabase/supabase-js'
 import { supabase } from '../src/lib/supabase'
 import { useAuthStore, useCoupleStore } from '../src/store'
 import { userApi } from '../src/lib/api'
@@ -31,27 +31,36 @@ export default function RootLayout() {
     scheduleMilestoneNotifications(anniversary)
   }, [anniversary])
 
+  // 연동이 끊기면(내가 끊었든 상대방이 끊었든) 열려 있던 화면을 닫고 커플 연결 화면으로
+  const coupleId = useCoupleStore(s => s.couple?.id ?? null)
+  const prevCoupleId = useRef<string | null>(null)
+  useEffect(() => {
+    const ended = prevCoupleId.current && !coupleId
+    prevCoupleId.current = coupleId
+    if (!ended || !useAuthStore.getState().isAuthenticated) return
+    if (router.canDismiss()) router.dismissAll()
+    router.replace('/couple-connect')
+  }, [coupleId])
+
+  // 백그라운드에 있는 동안 상대방이 연동을 끊었을 수 있으므로 앱으로 돌아올 때 다시 확인
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', state => {
+      const userId = useAuthStore.getState().user?.id
+      if (state === 'active' && userId && useCoupleStore.getState().couple) loadCouple(userId).catch(() => {})
+    })
+    return () => sub.remove()
+  }, [])
+
   useFonts({
     PretendardVariable: require('../assets/fonts/PretendardVariable.ttf'),
     Jalnan2: require('../assets/fonts/Jalnan2TTF.ttf'),
   })
 
   useEffect(() => {
-    // 프로필은 가입 트리거(handle_new_user)가 만들지만, 없으면 여기서 보충
-    // 소셜 로그인은 이름이 full_name/name/nickname 중 어디에 올지 제공자마다 다르다
-    const ensureProfile = async (u: SupabaseUser) => {
-      const profile = await userApi.getProfile(u.id)
-      if (profile) return profile
-      if (!u.email) throw new Error('email required')
-      const m = u.user_metadata ?? {}
-      const name = ((m.full_name ?? m.name ?? m.nickname) as string | undefined) || null
-      return userApi.createProfile(u.id, u.email, name)
-    }
-
     supabase.auth.getSession().then(async ({ data: { session } }) => {
       if (session?.user) {
         try {
-          const profile = await ensureProfile(session.user)
+          const profile = await userApi.ensureProfile(session.user)
           setUser(profile)
           await loadCouple(session.user.id)
           syncPushToken(profile.id, profile.push_token)
@@ -70,7 +79,7 @@ export default function RootLayout() {
       }
       if (event === 'SIGNED_IN' && session?.user) {
         try {
-          const profile = await ensureProfile(session.user)
+          const profile = await userApi.ensureProfile(session.user)
           setUser(profile)
           await loadCouple(session.user.id)
           syncPushToken(profile.id, profile.push_token)

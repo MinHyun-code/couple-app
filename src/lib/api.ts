@@ -1,4 +1,6 @@
+import type { User as AuthUser } from '@supabase/supabase-js'
 import { supabase } from './supabase'
+import { getMetaName, hasPlaceholderName } from './userName'
 import * as ImageManipulator from 'expo-image-manipulator'
 import type {
   User, Couple, CalendarEvent, DateIdea,
@@ -89,6 +91,23 @@ export const userApi = {
     return data
   },
 
+  // 로그인한 계정의 프로필을 가져온다 (없으면 생성).
+  // Apple은 가입이 끝난 뒤에야 이름을 알 수 있어서 트리거가 이메일 앞부분을 이름으로 넣어둔다
+  // → 진짜 이름을 알고 있으면 그걸로 바꾼다
+  ensureProfile: async (authUser: AuthUser): Promise<User> => {
+    const name = getMetaName(authUser)
+    const profile = await userApi.getProfile(authUser.id)
+    if (!profile) {
+      if (!authUser.email) throw new Error('이메일 제공에 동의해야 가입할 수 있어요.')
+      return userApi.createProfile(authUser.id, authUser.email, name)
+    }
+    if (name && name !== profile.display_name && hasPlaceholderName(profile)) {
+      // 이름 저장에 실패해도 로그인은 계속한다 (다음 실행 때 다시 시도)
+      return userApi.updateProfile(authUser.id, { display_name: name }).catch(() => profile)
+    }
+    return profile
+  },
+
   uploadAvatar: async (userId: string, uri: string): Promise<string> => {
     const compressed = await ImageManipulator.manipulateAsync(
       uri,
@@ -154,14 +173,30 @@ export const coupleApi = {
     return data
   },
 
-  // 커플 정보 변경 실시간 구독 (메뉴 설정 등 상대방과 공유되는 필드)
-  subscribeToUpdates: (coupleId: string, onUpdate: (couple: Couple) => void) => {
+  // 커플 연동 끊기: Edge Function(delete-couple)이 함께 쓰던 데이터와 사진 파일을 모두 지운다
+  disconnect: async (coupleId: string) => {
+    const { data, error } = await supabase.functions.invoke('delete-couple', { method: 'POST', body: { coupleId } })
+    if (error) {
+      const body = await (error as any).context?.json?.().catch(() => null)
+      throw new Error(body?.error ?? '연동을 끊지 못했어요. 잠시 후 다시 시도해주세요.')
+    }
+    if (!data?.ok) throw new Error(data?.error ?? '연동을 끊지 못했어요.')
+  },
+
+  // 커플 정보 변경 실시간 구독 (메뉴 설정 등 상대방과 공유되는 필드) + 커플 삭제(연동 끊기·계정 삭제) 감지
+  subscribeToUpdates: (coupleId: string, onUpdate: (couple: Couple) => void, onDelete: () => void) => {
     return supabase
       .channel(`couples:${coupleId}`)
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'couples', filter: `id=eq.${coupleId}` },
         (payload) => onUpdate(payload.new as Couple)
+      )
+      // DELETE 이벤트는 서버 filter가 적용되지 않아서 id를 직접 비교한다
+      .on(
+        'postgres_changes',
+        { event: 'DELETE', schema: 'public', table: 'couples' },
+        (payload) => { if ((payload.old as Partial<Couple>).id === coupleId) onDelete() }
       )
       .subscribe()
   },
@@ -226,6 +261,24 @@ export const calendarApi = {
       .sort((a, b) => a.event_date.localeCompare(b.event_date))
   },
 
+  // 특정 날짜의 일정 (매년 반복 기념일 포함), 최근에 등록한 순
+  getByDate: async (coupleId: string, date: string): Promise<CalendarEvent[]> => {
+    const query = () => supabase
+      .from('calendar_events')
+      .select('*, media:event_media(*), date_idea:date_ideas(*)')
+      .eq('couple_id', coupleId)
+    const [sameDay, recurring] = await Promise.all([
+      query().eq('event_date', date),
+      query().eq('is_recurring', true).neq('event_date', date),
+    ])
+    if (sameDay.error) throw sameDay.error
+    if (recurring.error) throw recurring.error
+    const yearly = (recurring.data as CalendarEvent[]).filter(e => e.event_date.slice(5) === date.slice(5))
+    return [...(sameDay.data as CalendarEvent[]), ...yearly]
+      .map(sortEventMedia)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+  },
+
   // 단일 일정 조회 (미디어 + 연결된 버킷리스트 포함)
   getById: async (eventId: string): Promise<CalendarEvent> => {
     const { data, error } = await supabase
@@ -283,8 +336,25 @@ export const calendarApi = {
     return data
   },
 
-  // 일정 삭제
+  // 일정 삭제 (사진 파일 포함)
   delete: async (eventId: string) => {
+    // 일정 기록이 없어지면 사진 파일을 지울 권한도, 찾을 방법도 없어지므로 파일을 먼저 지운다.
+    // 일정은 작성자만 삭제할 수 있어서(RLS), 작성자가 아니면 파일도 건드리지 않는다.
+    const [{ data: event, error: eventError }, { data: { session } }] = await Promise.all([
+      supabase.from('calendar_events').select('created_by').eq('id', eventId).maybeSingle(),
+      supabase.auth.getSession(),
+    ])
+    if (eventError) throw eventError
+    if (event && event.created_by === session?.user.id) {
+      const bucket = supabase.storage.from('event-images')
+      const { data: files, error: listError } = await bucket.list(eventId, { limit: 1000 })
+      if (listError) throw listError
+      if (files?.length) {
+        const { error: removeError } = await bucket.remove(files.map(f => `${eventId}/${f.name}`))
+        if (removeError) throw removeError
+      }
+    }
+
     const { error } = await supabase
       .from('calendar_events')
       .delete()

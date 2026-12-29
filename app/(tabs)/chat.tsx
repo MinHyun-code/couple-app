@@ -11,8 +11,10 @@ import { Ionicons } from '@expo/vector-icons'
 import * as ImagePicker from 'expo-image-picker'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { useAuthStore, useCoupleStore, useThemeStore } from '../../src/store'
+import DefaultAvatar from '../../src/components/DefaultAvatar'
 import { messageApi } from '../../src/lib/api'
 import { sendPushNotification } from '../../src/lib/notifications'
+import { getUserName } from '../../src/lib/userName'
 import { FONT_HEADING, THEMES } from '../../src/theme'
 import { format, isToday, isYesterday, isSameDay } from 'date-fns'
 import { ko } from 'date-fns/locale'
@@ -207,7 +209,7 @@ export default function ChatScreen() {
     const showDate = !prev || !isSameDay(new Date(prev.created_at), new Date(item.created_at))
     const prevSame = prev && prev.sender_id === item.sender_id && !showDate
     const partnerNickname = couple ? (couple.user1_id === user?.id ? couple.nickname_for_user2 : couple.nickname_for_user1) : null
-    const senderName = isMine ? (user?.display_name ?? '나') : (partnerNickname ?? partner?.display_name ?? '상대방')
+    const senderName = isMine ? (getUserName(user) ?? '나') : (partnerNickname ?? getUserName(partner) ?? '상대방')
     const avatarUrl = isMine ? user?.avatar_url : partner?.avatar_url
     const showAvatar = !isMine && !prevSame
     const showRead = isMine && index === lastReadIdx
@@ -221,9 +223,7 @@ export default function ChatScreen() {
               {showAvatar ? (
                 avatarUrl
                   ? <Image source={{ uri: avatarUrl }} style={styles.avatar} contentFit="cover" />
-                  : <View style={[styles.avatar, { backgroundColor: primary + '30', alignItems: 'center', justifyContent: 'center' }]}>
-                      <Text style={{ fontFamily: FONT_HEADING, fontSize: 14, color: primary }}>{senderName[0]}</Text>
-                    </View>
+                  : <DefaultAvatar userId={item.sender_id} size={34} />
               ) : <View style={styles.avatarSlot} />}
             </View>
           )}

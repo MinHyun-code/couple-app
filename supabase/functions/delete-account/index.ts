@@ -16,6 +16,7 @@
 // ============================================================
 
 import { createClient } from 'npm:@supabase/supabase-js@2'
+import { deleteCouples, removeFolder } from '../_shared/coupleData.ts'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -26,18 +27,6 @@ const json = (body: unknown, status = 200) =>
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-
-// 폴더 안 파일을 전부 지운다 (list는 한 번에 최대 1000개라 빌 때까지 반복)
-async function removeFolder(admin: ReturnType<typeof createClient>, bucket: string, folder: string) {
-  for (let i = 0; i < 20; i++) {
-    const { data, error } = await admin.storage.from(bucket).list(folder, { limit: 1000 })
-    if (error) throw new Error(`${bucket}/${folder} 목록 조회 실패: ${error.message}`)
-    if (!data?.length) return
-    const { error: rmError } = await admin.storage.from(bucket).remove(data.map(f => `${folder}/${f.name}`))
-    if (rmError) throw new Error(`${bucket}/${folder} 삭제 실패: ${rmError.message}`)
-    if (data.length < 1000) return
-  }
-}
 
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405)
@@ -64,24 +53,13 @@ Deno.serve(async (req) => {
     if (coupleError) throw coupleError
     const coupleIds = (couples ?? []).map(c => c.id)
 
-    if (coupleIds.length) {
-      // 3) 커플 일정에 올린 사진 파일 삭제 (DB 행은 CASCADE로 지워지지만 Storage 파일은 직접 지워야 함)
-      const { data: events, error: eventError } = await admin
-        .from('calendar_events')
-        .select('id')
-        .in('couple_id', coupleIds)
-      if (eventError) throw eventError
-      for (const ev of events ?? []) await removeFolder(admin, 'event-images', ev.id)
+    // 3) 커플 공간 삭제 (사진 파일 → 일정·버킷리스트·채팅·캐릭터)
+    await deleteCouples(admin, coupleIds)
 
-      // 4) 커플 공간 삭제 → 일정·사진 기록·버킷리스트·채팅·캐릭터 CASCADE
-      const { error: delCoupleError } = await admin.from('couples').delete().in('id', coupleIds)
-      if (delCoupleError) throw delCoupleError
-    }
-
-    // 5) 프로필 사진
+    // 4) 프로필 사진
     await removeFolder(admin, 'avatars', user.id)
 
-    // 6) 계정 삭제 → public.users CASCADE
+    // 5) 계정 삭제 → public.users CASCADE
     const { error: delUserError } = await admin.auth.admin.deleteUser(user.id)
     if (delUserError) throw delUserError
 

@@ -15,12 +15,6 @@ import { FONT_HEADING } from '../theme'
 
 type Mode = 'login' | 'signup'
 
-// 소셜 제공자마다 이름이 담기는 메타데이터 키가 달라서 순서대로 찾는다
-const metaName = (u: AuthUser) => {
-  const m = u.user_metadata ?? {}
-  return ((m.full_name ?? m.name ?? m.nickname ?? m.preferred_username) as string | undefined) || null
-}
-
 export default function LoginScreen() {
   const router = useRouter()
   const setUser = useAuthStore(s => s.setUser)
@@ -35,12 +29,7 @@ export default function LoginScreen() {
 
   // 로그인 직후: 프로필 확인(없으면 생성) → 스토어에 저장 → 시작 화면으로
   const finishLogin = async (user: AuthUser) => {
-    let profile = await userApi.getProfile(user.id)
-    if (!profile) {
-      if (!user.email) throw new Error('이메일 제공에 동의해야 가입할 수 있어요.')
-      profile = await userApi.createProfile(user.id, user.email, metaName(user))
-    }
-    setUser(profile)
+    setUser(await userApi.ensureProfile(user))
     router.replace('/')
   }
 

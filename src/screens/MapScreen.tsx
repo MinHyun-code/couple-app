@@ -12,12 +12,8 @@ import { ko } from 'date-fns/locale'
 import { calendarApi } from '../lib/api'
 import { useCoupleStore, useThemeStore } from '../store'
 import { REGIONS, REGION_VIEWBOX, REGION_VIEWBOX_SIZE, getRegionBBox, findRegionAtPoint, type Region } from '../data/regions'
-import type { CalendarEvent, EventCategory } from '../types'
+import type { CalendarEvent } from '../types'
 import { FONT_HEADING, THEMES } from '../theme'
-
-const CATEGORY_EMOJI: Record<EventCategory, string> = {
-  date: '💕', anniversary: '🎂', travel: '✈️', daily: '📅', special: '⭐'
-}
 
 const MAX_SCALE = 8
 const SCREEN_H = Dimensions.get('window').height
@@ -298,7 +294,7 @@ export default function MapScreen() {
                   style={styles.eventCard}
                   onPress={() => { closeSheet(); router.push(`/event/${item.id}` as any) }}
                 >
-                  <Text style={styles.eventEmoji}>{CATEGORY_EMOJI[item.category]}</Text>
+                  {item.category === 'anniversary' && <Text style={styles.eventEmoji}>{item.icon || '🎂'}</Text>}
                   <View style={styles.eventBody}>
                     <Text style={styles.eventTitle} numberOfLines={1}>{item.title}</Text>
                     <Text style={styles.eventDate}>{format(new Date(item.event_date), 'yyyy년 M월 d일 (E)', { locale: ko })}</Text>

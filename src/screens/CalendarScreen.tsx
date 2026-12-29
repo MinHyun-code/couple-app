@@ -1,20 +1,18 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import {
   View, Text, TouchableOpacity, Pressable, StyleSheet,
-  FlatList, Animated, Easing, LayoutChangeEvent,
+  Animated, Easing, LayoutChangeEvent,
   PanResponder, Dimensions, ActivityIndicator, Modal
 } from 'react-native'
 import { Image } from 'expo-image'
 import { useRouter, useFocusEffect } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { format, differenceInCalendarDays } from 'date-fns'
-import { ko } from 'date-fns/locale'
 import { calendarApi } from '../lib/api'
 import { useCoupleStore, useThemeStore } from '../store'
 import type { CalendarEvent, EventCategory } from '../types'
 import { FONT_HEADING, THEMES } from '../theme'
 
-const PANEL_HEIGHT = 340
 const PINK = '#FF6B9D'  // StyleSheet 기본값용
 const SCREEN_W = Dimensions.get('window').width
 const SLIDE_W = SCREEN_W - 16  // calWrap paddingHorizontal: 8 per side
@@ -24,13 +22,6 @@ const DAY_CELL_PAD_TOP = 6  // 날짜 칸 안에서 숫자 위 여백 (로딩 �
 const CAL_RIBBON_H = 36
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토']
-
-const CATEGORY_EMOJI: Record<EventCategory, string> = {
-  date: '💕', anniversary: '🎂', travel: '✈️', daily: '📅', special: '⭐'
-}
-const CATEGORY_LABEL: Record<EventCategory, string> = {
-  date: '데이트', anniversary: '기념일', travel: '여행', daily: '일상', special: '특별'
-}
 
 type DayItem = { dateString: string; day: number; otherMonth: boolean }
 
@@ -72,7 +63,6 @@ export default function CalendarScreen() {
 
   const today = useMemo(() => format(new Date(), 'yyyy-MM-dd'), [])
   const [events, setEvents] = useState<CalendarEvent[]>([])
-  const [selected, setSelected] = useState<string | null>(null)
   const [currentMonth, setCurrentMonth] = useState(() => ({
     year: new Date().getFullYear(),
     month: new Date().getMonth() + 1,
@@ -87,8 +77,6 @@ export default function CalendarScreen() {
     const y = new Date().getFullYear()
     return m === 12 ? { year: y + 1, month: 1 } : { year: y, month: m + 1 }
   })
-  const [showPanel, setShowPanel] = useState(false)
-  const [catPickerVisible, setCatPickerVisible] = useState(false)
   const [monthPickerVisible, setMonthPickerVisible] = useState(false)
   const [pickerYear, setPickerYear] = useState(currentMonth.year)
   const [calHeight, setCalHeight] = useState(0)
@@ -96,17 +84,10 @@ export default function CalendarScreen() {
   // 날짜 그리드가 실제로 시작하는 y 위치 (헤더·리본·요일 줄 아래) — 로딩 스피너 위치 계산용
   const [gridTop, setGridTop] = useState(0)
 
-  const panelAnim = useRef(new Animated.Value(PANEL_HEIGHT)).current
-  const panelOverlay = useRef(new Animated.Value(0)).current
   const slideAnim = useRef(new Animated.Value(0)).current
   const isAnimating = useRef(false)
   const goingToEvent = useRef(false)
   const pendingSlideReset = useRef<number>(0)
-  const selectedRef = useRef(selected)
-  const showPanelRef = useRef(showPanel)
-  useEffect(() => { selectedRef.current = selected }, [selected])
-  useEffect(() => { showPanelRef.current = showPanel }, [showPanel])
-
 
   const { days, numWeeks } = useMemo(() => buildDays(currentMonth.year, currentMonth.month), [currentMonth])
 
@@ -181,16 +162,6 @@ export default function CalendarScreen() {
     ? Math.floor((new Date().getTime() - new Date(couple.anniversary).getTime()) / (1000 * 60 * 60 * 24)) + 1
     : null
 
-  const getCategoryTint = (cat: EventCategory) => {
-    switch (cat) {
-      case 'date': return { accent: primary, badge: soft }
-      case 'anniversary': return { accent: deep, badge: soft }
-      case 'travel': return { accent: '#6FBBA3', badge: '#DDEFEA' }
-      case 'daily': return { accent: '#E3A857', badge: '#FBEDD9' }
-      case 'special': return { accent: '#8B7FD1', badge: '#EAE6FA' }
-    }
-  }
-
   const iconsByDate = useMemo(() => {
     const map: Record<string, string> = {}
     events.forEach(e => {
@@ -238,52 +209,12 @@ export default function CalendarScreen() {
     setCurrentMonth({ year: now.getFullYear(), month: now.getMonth() + 1 })
   }, []))
 
-  const selectedEvents = useMemo(() => events.filter(e => e.event_date === selected), [events, selected])
-
-  const openPanel = useCallback(() => {
-    setShowPanel(true)
-    Animated.parallel([
-      Animated.spring(panelAnim, { toValue: 0, useNativeDriver: true, bounciness: 3, speed: 14 }),
-      Animated.timing(panelOverlay, { toValue: 1, duration: 200, useNativeDriver: true }),
-    ]).start()
-  }, [panelAnim, panelOverlay])
-
-  const closePanel = useCallback(() => {
-    Animated.parallel([
-      Animated.timing(panelAnim, { toValue: PANEL_HEIGHT, duration: 240, useNativeDriver: true }),
-      Animated.timing(panelOverlay, { toValue: 0, duration: 200, useNativeDriver: true }),
-    ]).start(() => { setShowPanel(false); setSelected(null) })
-  }, [panelAnim, panelOverlay])
-
-  // 패널 상단 손잡이(가로 막대) 영역을 아래로 드래그해서 닫을 수 있도록
-  const panelDragResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 4 && Math.abs(g.dy) > Math.abs(g.dx),
-      onPanResponderMove: (_, g) => {
-        if (g.dy > 0) panelAnim.setValue(g.dy)
-      },
-      onPanResponderRelease: (_, g) => {
-        if (g.dy > 80 || g.vy > 1.2) {
-          closePanel()
-        } else {
-          Animated.spring(panelAnim, { toValue: 0, useNativeDriver: true, bounciness: 3, speed: 14 }).start()
-        }
-      },
-      onPanResponderTerminate: () => {
-        Animated.spring(panelAnim, { toValue: 0, useNativeDriver: true, bounciness: 3, speed: 14 }).start()
-      },
-    })
-  ).current
-
+  // 날짜를 누르면 그날 일정을 상세 화면 모양으로 보여주는 화면으로 이동
   const handleDayPress = useCallback((dateString: string) => {
-    if (showPanelRef.current) {
-      closePanel()
-      return
-    }
-    setSelected(dateString)
-    openPanel()
-  }, [openPanel, closePanel])
+    if (goingToEvent.current) return // 빠르게 두 번 눌러도 화면이 한 번만 열리게
+    goingToEvent.current = true
+    router.push(`/day/${dateString}` as any)
+  }, [router])
 
   const changeMonthWithAnim = useCallback((direction: 'prev' | 'next') => {
     if (isAnimating.current) return
@@ -338,13 +269,6 @@ export default function CalendarScreen() {
       Animated.timing(slideAnim, { toValue: 0, duration: 200, easing: Easing.out(Easing.ease), useNativeDriver: true }).start()
     },
   })).current
-
-  const goToCreate = () => setCatPickerVisible(true)
-  const goToCreateWithCat = (cat: EventCategory) => {
-    setCatPickerVisible(false)
-    goingToEvent.current = true
-    router.push(`/event/new?date=${selected ?? format(new Date(), 'yyyy-MM-dd')}&category=${cat}` as any)
-  }
 
   return (
     <View style={[styles.container, { paddingTop: insets.top, backgroundColor: bg }]}>
@@ -420,16 +344,14 @@ export default function CalendarScreen() {
                 {Array.from({ length: numWeeks }, (_, wi) => (
                   <View key={wi} style={[styles.weekRow, { height: dayH }]}>
                     {days.slice(wi * 7, wi * 7 + 7).map((day, di) => {
-                      const isSelected = !day.otherMonth && day.dateString === selected
                       const isToday = !day.otherMonth && day.dateString === today
-                      const isSelectedToday = isSelected && isToday
                       const dayCats = !day.otherMonth ? (categoriesByDate[day.dateString] ?? []) : []
                       const hasEvent = dayCats.length > 0
                       const imgUrl = !day.otherMonth ? imagesByDate[day.dateString] : undefined
                       const hasImg = !!imgUrl
                       const dayIcon = !day.otherMonth ? iconsByDate[day.dateString] : undefined
                       const milestone = !day.otherMonth ? milestonesByDate[day.dateString] : undefined
-                      const numColor = isSelected ? '#fff' : isToday ? primary
+                      const numColor = isToday ? primary
                         : milestone ? deep
                         : di === 0 && !day.otherMonth ? deep : di === 6 && !day.otherMonth ? primary
                         : day.otherMonth ? '#ddd' : '#3D2C3B'
@@ -442,24 +364,12 @@ export default function CalendarScreen() {
                           activeOpacity={0.75}
                         >
                           <View style={[styles.circleWrap, milestone && { marginBottom: 4 }]}>
-                          {isSelectedToday ? (
-                            <View style={[styles.todayHalo, { width: circleSize + 6, height: circleSize + 6, borderRadius: (circleSize + 6) / 2, backgroundColor: soft }]}>
-                              <View style={[styles.dayCircle, { width: circleSize, height: circleSize, borderRadius: circleSize / 2, backgroundColor: primary }]}>
-                                <Text style={[styles.dayNum, { color: '#fff' }]}>{day.day}</Text>
-                              </View>
-                              <View style={[styles.todayBadge, { borderColor: bg }]}>
-                                <Text style={[styles.todayBadgeText, { color: primary }]}>♥</Text>
-                              </View>
-                            </View>
-                          ) : (
                             <View style={[styles.dayCircle, { width: circleSize, height: circleSize, borderRadius: circleSize / 2 },
-                              milestone && !isSelected && { backgroundColor: soft },
-                              isSelected && { backgroundColor: primary },
-                              isToday && !isSelected && { borderWidth: 1.5, borderColor: primary },
+                              milestone && { backgroundColor: soft },
+                              isToday && { borderWidth: 1.5, borderColor: primary },
                             ]}>
                               <Text style={[styles.dayNum, { color: numColor }]}>{day.day}</Text>
                             </View>
-                          )}
                           {milestone && (
                             <View style={[styles.milestonePill, { backgroundColor: deep, borderColor: bg }]}>
                               <Text style={styles.milestoneText} numberOfLines={1}>{milestone}</Text>
@@ -473,7 +383,7 @@ export default function CalendarScreen() {
                           {hasEvent && !hasImg && !dayIcon && (
                             <View style={styles.dotCluster}>
                               {dayCats.slice(0, 3).map((cat, ci) => (
-                                <View key={ci} style={[styles.clusterDot, { backgroundColor: getCategoryTint(cat)?.accent ?? primary }]} />
+                                <View key={ci} style={[styles.clusterDot, { backgroundColor: cat === 'anniversary' ? deep : primary }]} />
                               ))}
                             </View>
                           )}
@@ -553,84 +463,6 @@ export default function CalendarScreen() {
           </Pressable>
         </Pressable>
       </Modal>
-
-      {/* ── 카테고리 선택 모달 ── */}
-      <Modal visible={catPickerVisible} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setCatPickerVisible(false)}>
-        <Pressable style={styles.catPickerOverlay} onPress={() => setCatPickerVisible(false)}>
-          <Pressable style={styles.catPickerSheet} onPress={e => e.stopPropagation()}>
-            <View style={styles.catPickerHandle} />
-            <Text style={styles.catPickerTitle}>어떤 일정인가요?</Text>
-            {(['date', 'anniversary'] as EventCategory[]).map(cat => (
-              <TouchableOpacity key={cat} style={styles.catPickerRow} onPress={() => goToCreateWithCat(cat)}>
-                <Text style={styles.catPickerEmoji}>{CATEGORY_EMOJI[cat]}</Text>
-                <Text style={styles.catPickerLabel}>{CATEGORY_LABEL[cat]}</Text>
-                <Text style={styles.catPickerChevron}>›</Text>
-              </TouchableOpacity>
-            ))}
-          </Pressable>
-        </Pressable>
-      </Modal>
-
-      {/* ── 슬라이드업 패널 ── */}
-      {showPanel && (
-        <>
-          <Pressable style={StyleSheet.absoluteFill} onPress={closePanel}>
-            <Animated.View
-              style={[StyleSheet.absoluteFill, styles.overlay, { opacity: panelOverlay }]}
-              pointerEvents="none"
-            />
-          </Pressable>
-          <Animated.View style={[styles.panel, { transform: [{ translateY: panelAnim }] }]}>
-            <View style={styles.handleArea} {...panelDragResponder.panHandlers}>
-              <View style={styles.handle} />
-            </View>
-            <View style={styles.panelHeader}>
-              <Text style={styles.panelDate}>
-                {selected ? format(new Date(selected), 'M월 d일 (E)', { locale: ko }) : ''}
-              </Text>
-              <View style={styles.panelActions}>
-                <TouchableOpacity style={[styles.panelAddBtn, { backgroundColor: primary }]} onPress={goToCreate}>
-                  <Text style={styles.panelAddText}>+ 추가</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-            <FlatList
-              data={selectedEvents}
-              keyExtractor={item => item.id}
-              contentContainerStyle={styles.eventList}
-              ItemSeparatorComponent={() => <View style={styles.eventDivider} />}
-              ListEmptyComponent={
-                <Text style={styles.emptyText}>
-                  이 날의 일정이 없어요 💫{'\n'}+ 추가 버튼으로 등록해보세요
-                </Text>
-              }
-              renderItem={({ item }) => {
-                const tint = getCategoryTint(item.category)
-                return (
-                  <TouchableOpacity
-                    style={[styles.eventRow, item.is_completed && styles.eventDone]}
-                    onPress={() => { goingToEvent.current = true; router.push(`/event/${item.id}` as any) }}
-                  >
-                    <View style={[styles.eventAccent, { backgroundColor: tint?.accent }]} />
-                    <View style={[styles.eventEmojiBadge, { backgroundColor: tint?.badge }]}>
-                      <Text style={styles.eventEmoji}>{CATEGORY_EMOJI[item.category]}</Text>
-                    </View>
-                    <View style={styles.eventBody}>
-                      <Text style={[styles.eventTitle, item.is_completed && styles.strike]}>
-                        {item.title}
-                      </Text>
-                      {item.description
-                        ? <Text style={styles.eventDesc} numberOfLines={1}>{item.description}</Text>
-                        : null}
-                    </View>
-                    <Text style={styles.chevron}>›</Text>
-                  </TouchableOpacity>
-                )
-              }}
-            />
-          </Animated.View>
-        </>
-      )}
     </View>
   )
 }
@@ -678,13 +510,6 @@ const styles = StyleSheet.create({
   circleSelected: { backgroundColor: PINK },
   circleToday: { borderWidth: 1.5, borderColor: PINK },
   dayNum: { fontFamily: FONT_HEADING, fontSize: 16, color: '#111' },
-  todayHalo: { alignItems: 'center', justifyContent: 'center', position: 'relative' },
-  todayBadge: {
-    position: 'absolute', top: -2, right: -1,
-    width: 13, height: 13, borderRadius: 7, borderWidth: 1.5,
-    backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center',
-  },
-  todayBadgeText: { fontSize: 7, lineHeight: 8 },
   circleWrap: { alignItems: 'center' },
   milestonePill: {
     position: 'absolute', bottom: -6,
@@ -712,38 +537,6 @@ const styles = StyleSheet.create({
   },
   fabText: { fontFamily: FONT_HEADING, color: '#fff', fontSize: 30, lineHeight: 34 },
 
-  // ── Panel ──
-  overlay: { backgroundColor: 'rgba(0,0,0,0.28)' },
-  panel: {
-    position: 'absolute', bottom: 0, left: 0, right: 0, height: PANEL_HEIGHT,
-    backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24,
-    paddingTop: 4,
-    shadowColor: '#000', shadowOpacity: 0.1, shadowRadius: 20, elevation: 20,
-  },
-  handleArea: { paddingVertical: 10, alignItems: 'center' },
-  handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: '#e0e0e0' },
-  panelHeader: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 20, marginBottom: 12,
-  },
-  panelDate: { fontFamily: FONT_HEADING, fontSize: 19, color: '#111' },
-  panelActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  panelAddBtn: { backgroundColor: PINK, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 20 },
-  panelAddText: { fontFamily: FONT_HEADING, color: '#fff', fontWeight: '700', fontSize: 13 },
-  eventList: { paddingHorizontal: 16, paddingBottom: 24 },
-  emptyText: { fontFamily: FONT_HEADING, textAlign: 'center', color: '#ccc', marginTop: 28, fontSize: 14, lineHeight: 22 },
-  eventDivider: { borderTopWidth: 1, borderStyle: 'dashed', borderColor: '#F3E4EA' },
-  eventRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },
-  eventDone: { opacity: 0.55 },
-  eventAccent: { width: 3, alignSelf: 'stretch', borderRadius: 2 },
-  eventEmojiBadge: { width: 30, height: 30, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  eventEmoji: { fontSize: 15 },
-  eventBody: { flex: 1 },
-  eventTitle: { fontFamily: FONT_HEADING, fontSize: 15, fontWeight: '600', color: '#222' },
-  strike: { fontFamily: FONT_HEADING, textDecorationLine: 'line-through', color: '#bbb' },
-  eventDesc: { fontFamily: FONT_HEADING, fontSize: 15, color: '#aaa', marginTop: 2 },
-  chevron: { fontFamily: FONT_HEADING, fontSize: 22, color: '#ccc' },
-
   // ── 년/월 선택 모달 ──
   monthPickerOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', alignItems: 'center' },
   monthPickerSheet: { backgroundColor: '#fff', borderRadius: 20, padding: 20, width: SCREEN_W - 48 },
@@ -752,14 +545,4 @@ const styles = StyleSheet.create({
   monthGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   monthChip: { width: '22%', paddingVertical: 12, borderRadius: 12, backgroundColor: '#f5f5f5', alignItems: 'center' },
   monthChipText: { fontFamily: FONT_HEADING, fontSize: 14, color: '#333' },
-
-  // ── 카테고리 선택 모달 ──
-  catPickerOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
-  catPickerSheet: { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingBottom: 32 },
-  catPickerHandle: { width: 36, height: 4, borderRadius: 2, backgroundColor: '#e0e0e0', alignSelf: 'center', marginTop: 12, marginBottom: 16 },
-  catPickerTitle: { fontFamily: FONT_HEADING, fontSize: 16, fontWeight: '700', color: '#222', paddingHorizontal: 24, marginBottom: 8 },
-  catPickerRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 24, paddingVertical: 16, gap: 14 },
-  catPickerEmoji: { fontSize: 22, width: 30, textAlign: 'center' },
-  catPickerLabel: { fontFamily: FONT_HEADING, fontSize: 16, color: '#333', flex: 1 },
-  catPickerChevron: { fontFamily: FONT_HEADING, fontSize: 22, color: '#ccc' },
 })

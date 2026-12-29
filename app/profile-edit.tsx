@@ -7,7 +7,8 @@ import { Image } from 'expo-image'
 import { useRouter } from 'expo-router'
 import * as ImagePicker from 'expo-image-picker'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { useAuthStore, useCoupleStore, useThemeStore } from '../src/store'
+import DefaultAvatar from '../src/components/DefaultAvatar'
+import { clearChatBackground, setLeavingCouple, useAuthStore, useCoupleStore, useThemeStore } from '../src/store'
 import { authApi, userApi } from '../src/lib/api'
 import { syncWidgetData } from '../src/lib/widgetSync'
 import { FONT_HEADING, THEMES } from '../src/theme'
@@ -93,9 +94,12 @@ export default function ProfileEditScreen() {
   }
 
   const deleteAccount = async () => {
+    const userId = user?.id
     setDeleting(true)
+    setLeavingCouple(true)
     try {
       await authApi.deleteAccount()
+      if (userId) await clearChatBackground(userId)
       useCoupleStore.getState().reset()
       useAuthStore.setState({ user: null, isAuthenticated: false })
       await syncWidgetData(null).catch(() => {})
@@ -104,11 +108,10 @@ export default function ProfileEditScreen() {
     } catch (e: any) {
       Alert.alert('삭제 실패', e.message)
     } finally {
+      setLeavingCouple(false)
       setDeleting(false)
     }
   }
-
-  const initials = (user?.display_name?.trim() || user?.email || '?')[0].toUpperCase()
 
   return (
     <View style={styles.container}>
@@ -132,8 +135,8 @@ export default function ProfileEditScreen() {
           {avatarUri ? (
             <Image source={{ uri: avatarUri }} style={[styles.avatarImg, { borderColor: primary }]} contentFit="cover" />
           ) : (
-            <View style={[styles.avatarPlaceholder, { borderColor: primary, backgroundColor: primary + '18' }]}>
-              <Text style={[styles.avatarInitials, { color: primary }]}>{initials}</Text>
+            <View style={[styles.avatarPlaceholder, { borderColor: primary }]}>
+              <DefaultAvatar userId={user?.id} size={104} />
             </View>
           )}
           {uploadingPhoto
@@ -142,22 +145,6 @@ export default function ProfileEditScreen() {
           }
         </TouchableOpacity>
         <Text style={styles.photoHint}>사진을 눌러 변경하세요</Text>
-
-        {/* 이름 (읽기전용) */}
-        <View style={styles.field}>
-          <Text style={styles.fieldLabel}>이름</Text>
-          <View style={styles.emailRow}>
-            <Text style={styles.emailText}>{user?.display_name}</Text>
-          </View>
-        </View>
-
-        {/* 이메일 (읽기전용) */}
-        <View style={styles.field}>
-          <Text style={styles.fieldLabel}>이메일</Text>
-          <View style={styles.emailRow}>
-            <Text style={styles.emailText}>{user?.email}</Text>
-          </View>
-        </View>
       </View>
 
       {/* 로그아웃 */}
@@ -193,16 +180,11 @@ const styles = StyleSheet.create({
   avatarWrap: { marginTop: 16, position: 'relative', width: 110, height: 110 },
   avatarImg: { width: 110, height: 110, borderRadius: 55, borderWidth: 3 },
   avatarPlaceholder: { width: 110, height: 110, borderRadius: 55, borderWidth: 3, alignItems: 'center', justifyContent: 'center' },
-  avatarInitials: { fontFamily: FONT_HEADING, fontSize: 44, fontWeight: '700' },
   avatarOverlay: { ...StyleSheet.absoluteFill, borderRadius: 55, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'center', justifyContent: 'center' },
   editBadge: { position: 'absolute', bottom: 2, right: 2, width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#fff' },
   editBadgeText: { color: '#fff', fontSize: 13 },
   photoHint: { fontFamily: FONT_HEADING, fontSize: 17, color: '#bbb', marginTop: -20 },
 
-  field: { width: '100%', gap: 8 },
-  fieldLabel: { fontFamily: FONT_HEADING, fontSize: 17, fontWeight: '700', color: '#aaa', textTransform: 'uppercase', letterSpacing: 0.5 },
-  emailRow: { paddingVertical: 10, paddingHorizontal: 2 },
-  emailText: { fontFamily: FONT_HEADING, fontSize: 17, color: '#aaa' },
 
   // 로그아웃
   signOutSection: { paddingHorizontal: 24, paddingBottom: 24 },

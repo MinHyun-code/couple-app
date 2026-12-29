@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ActivityIndicator, Platform, StatusBar } from 'react-native'
 import { useRouter } from 'expo-router'
 import { useAuthStore, useCoupleStore, useThemeStore } from '../src/store'
+import { getUserName } from '../src/lib/userName'
 import { FONT_HEADING, THEMES } from '../src/theme'
 
 const TOP_PAD = Platform.OS === 'ios' ? 56 : (StatusBar.currentHeight ?? 0) + 12
@@ -15,8 +16,8 @@ export default function NicknameSettingsScreen() {
 
   const myNickname = couple ? (isUser1 ? couple.nickname_for_user1 : couple.nickname_for_user2) : null
   const partnerNicknameSaved = couple ? (isUser1 ? couple.nickname_for_user2 : couple.nickname_for_user1) : null
-  const partnerName = partner?.display_name ?? partner?.email?.split('@')[0] ?? '상대방'
-  const myDisplayed = myNickname ?? user?.display_name ?? user?.email?.split('@')[0] ?? '나'
+  const partnerName = getUserName(partner) ?? '상대방'
+  const myDisplayed = myNickname ?? getUserName(user) ?? '나'
 
   const [nickname, setNickname] = useState(partnerNicknameSaved ?? '')
   const [saving, setSaving] = useState(false)

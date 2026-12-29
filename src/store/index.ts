@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
+import { Alert } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import type { User, Couple, Character, MenuSettings } from '../types'
@@ -47,7 +48,26 @@ type CoupleState = {
   loadCharacters: (coupleId: string, userId: string) => Promise<void>
   updateMenuSettings: (settings: Partial<MenuSettings>) => Promise<void>
   updatePartnerNickname: (myUserId: string, nickname: string) => Promise<void>
+  disconnect: () => Promise<void>
   reset: () => void
+}
+
+// 이 기기에만 저장된 채팅 배경 사진 설정 지우기
+export const clearChatBackground = (userId: string) =>
+  AsyncStorage.removeItem(`chat_bg_${userId}`).catch(() => {})
+
+// 내가 직접 연동을 끊거나 계정을 삭제하는 중인지 (상대방이 끊었다는 안내가 나에게 뜨지 않게)
+let leavingCouple = false
+export const setLeavingCouple = (value: boolean) => { leavingCouple = value }
+
+// 상대방이 연동을 끊거나 계정을 삭제해서 커플 공간이 사라졌을 때
+// (커플 연결 화면으로 이동하는 건 app/_layout.tsx가 couple 변화를 보고 처리)
+function handleCoupleEnded() {
+  if (leavingCouple || !useCoupleStore.getState().couple) return
+  const userId = useAuthStore.getState().user?.id
+  if (userId) clearChatBackground(userId)
+  useCoupleStore.getState().reset()
+  Alert.alert('커플 연동이 끊어졌어요', '상대방이 연동을 끊거나 계정을 삭제해서 함께 쓰던 기록이 모두 삭제됐어요.')
 }
 
 let coupleChannel: RealtimeChannel | null = null
@@ -82,8 +102,11 @@ export const useCoupleStore = create<CoupleState>((set, get) => ({
           coupleChannel = coupleApi.subscribeToUpdates(couple.id, (updated) => {
             set(state => state.couple ? { couple: { ...state.couple, ...updated } } : state)
             syncWidgetData(get().couple).catch(() => {})
-          })
+          }, handleCoupleEnded)
         }
+      } else {
+        // 앱이 꺼져 있거나 백그라운드일 때 상대방이 연동을 끊은 경우
+        handleCoupleEnded()
       }
     } finally {
       set({ isLoading: false })
@@ -116,6 +139,21 @@ export const useCoupleStore = create<CoupleState>((set, get) => ({
     const updates = isUser1 ? { nickname_for_user2: trimmed } : { nickname_for_user1: trimmed }
     const updated = await coupleApi.update(couple.id, updates)
     set({ couple: { ...couple, ...updated } })
+  },
+
+  // 커플 연동 끊기: 함께 쓰던 데이터가 서버에서 모두 삭제된다
+  disconnect: async () => {
+    const couple = get().couple
+    if (!couple) return
+    setLeavingCouple(true)
+    try {
+      await coupleApi.disconnect(couple.id)
+      const userId = useAuthStore.getState().user?.id
+      if (userId) await clearChatBackground(userId)
+      get().reset()
+    } finally {
+      setLeavingCouple(false)
+    }
   },
 
   reset: () => {

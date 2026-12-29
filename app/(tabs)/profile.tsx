@@ -5,7 +5,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Image } from 'expo-image'
 import { useRouter } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
+import DefaultAvatar from '../../src/components/DefaultAvatar'
 import { useAuthStore, useCoupleStore, useThemeStore } from '../../src/store'
+import { getUserName } from '../../src/lib/userName'
 import { FONT_HEADING, THEMES } from '../../src/theme'
 import type { ThemeKey } from '../../src/theme'
 
@@ -27,8 +29,8 @@ export default function ProfileScreen() {
   const myNickname = couple ? (isUser1 ? couple.nickname_for_user1 : couple.nickname_for_user2) : null
   const partnerNickname = couple ? (isUser1 ? couple.nickname_for_user2 : couple.nickname_for_user1) : null
 
-  const myName = myNickname ?? user?.display_name ?? user?.email?.split('@')[0] ?? '나'
-  const partnerName = partnerNickname ?? partner?.display_name ?? partner?.email?.split('@')[0] ?? '상대방'
+  const myName = myNickname ?? getUserName(user) ?? '나'
+  const partnerName = partnerNickname ?? getUserName(partner) ?? '상대방'
 
   return (
     <ScrollView
@@ -43,7 +45,7 @@ export default function ProfileScreen() {
               <View style={[styles.avatar, { borderColor: primary, backgroundColor: primary + '18' }]}>
                 {user?.avatar_url
                   ? <Image source={{ uri: user.avatar_url }} style={styles.avatarImg} contentFit="cover" cachePolicy="memory-disk" />
-                  : <Text style={[styles.avatarText, { color: primary }]}>{myName[0]}</Text>}
+                  : <DefaultAvatar userId={user?.id} size={64} />}
               </View>
               <Text style={styles.personName} numberOfLines={1}>{myName}</Text>
             </View>
@@ -54,7 +56,7 @@ export default function ProfileScreen() {
               <View style={[styles.avatar, { borderColor: primary, backgroundColor: primary + '18' }]}>
                 {partner?.avatar_url
                   ? <Image source={{ uri: partner.avatar_url }} style={styles.avatarImg} contentFit="cover" cachePolicy="memory-disk" />
-                  : <Text style={[styles.avatarText, { color: primary }]}>{partnerName[0]}</Text>}
+                  : <DefaultAvatar userId={partner?.id} size={64} />}
               </View>
               <Text style={styles.personName} numberOfLines={1}>{partnerName}</Text>
             </View>
@@ -157,7 +159,6 @@ const styles = StyleSheet.create({
     borderWidth: 2.5, alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
   },
   avatarImg: { width: 64, height: 64, borderRadius: 32 },
-  avatarText: { fontFamily: FONT_HEADING, fontSize: 28 },
   personName: { fontFamily: FONT_HEADING, fontSize: 14, color: '#5B4A54', maxWidth: 88 },
   heartWrap: { height: 64, justifyContent: 'center' },
   heartIcon: {

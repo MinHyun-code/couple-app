@@ -124,7 +124,7 @@ async function signInWithApple(): Promise<boolean> {
   if (!cred) return false
   const { error } = await supabase.auth.signInWithIdToken({ provider: 'apple', token: cred.token, nonce: cred.nonce })
   if (error) throw new Error(friendlyError(error.message))
-  // 프로필 이름으로 쓰이도록 메타데이터에 저장 (LoginScreen의 metaName이 full_name을 읽음)
+  // 프로필 이름으로 쓰이도록 메타데이터에 저장 (userApi.ensureProfile이 full_name을 읽음)
   if (cred.fullName) await supabase.auth.updateUser({ data: { full_name: cred.fullName } })
   return true
 }

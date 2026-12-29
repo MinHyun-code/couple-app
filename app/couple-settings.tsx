@@ -119,6 +119,7 @@ export default function CoupleSettingsScreen() {
   const [saving, setSaving] = useState<'bucket' | 'chat' | 'map' | null>(null)
   const [anniversaryPickerVisible, setAnniversaryPickerVisible] = useState(false)
   const [savingAnniversary, setSavingAnniversary] = useState(false)
+  const [disconnecting, setDisconnecting] = useState(false)
 
   const showBucketList = couple?.menu_settings?.showBucketList ?? true
   const showChat = couple?.menu_settings?.showChat ?? true
@@ -153,23 +154,31 @@ export default function CoupleSettingsScreen() {
     if (!couple) return
     Alert.alert(
       '커플 연동 끊기',
-      '정말 커플 연동을 끊을까요?\n연동을 끊으면 함께한 기록을 더 이상 함께 볼 수 없어요.',
+      '연동을 끊으면 함께 쓰던 일정·사진·버킷리스트·채팅이 모두 영구 삭제돼요. 상대방도 더 이상 볼 수 없어요.\n\n삭제한 데이터는 되돌릴 수 없어요.',
       [
-        { text: '취소' },
+        { text: '취소', style: 'cancel' },
         {
-          text: '연동 끊기', style: 'destructive',
-          onPress: async () => {
-            try {
-              await coupleApi.update(couple.id, { status: 'separated' })
-              useCoupleStore.getState().reset()
-              router.replace('/couple-connect')
-            } catch (e: any) {
-              Alert.alert('오류', e.message)
-            }
+          text: '계속', style: 'destructive', onPress: () => {
+            Alert.alert('정말 연동을 끊을까요?', '이 작업은 되돌릴 수 없어요.', [
+              { text: '취소', style: 'cancel' },
+              { text: '연동 끊기', style: 'destructive', onPress: disconnect },
+            ])
           },
         },
       ]
     )
+  }
+
+  // 성공하면 app/_layout.tsx가 커플 연결 화면으로 보낸다
+  const disconnect = async () => {
+    setDisconnecting(true)
+    try {
+      await useCoupleStore.getState().disconnect()
+    } catch (e: any) {
+      Alert.alert('연동 끊기 실패', e.message)
+    } finally {
+      setDisconnecting(false)
+    }
   }
 
   return (
@@ -253,8 +262,8 @@ export default function CoupleSettingsScreen() {
       {/* 커플 연동 끊기 */}
       {couple && (
         <View style={styles.disconnectSection}>
-          <TouchableOpacity style={styles.disconnectBtn} onPress={handleDisconnect}>
-            <Text style={styles.disconnectText}>커플 연동 끊기</Text>
+          <TouchableOpacity style={styles.disconnectBtn} onPress={handleDisconnect} disabled={disconnecting}>
+            <Text style={styles.disconnectText}>{disconnecting ? '삭제하는 중...' : '커플 연동 끊기'}</Text>
           </TouchableOpacity>
         </View>
       )}
