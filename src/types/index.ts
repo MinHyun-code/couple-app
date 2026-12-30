@@ -52,6 +52,7 @@ export type CalendarEvent = {
   icon?: string | null
   date_idea_id?: string | null
   region_code?: string | null
+  owner_id?: string | null // 비어 있으면 "우리" 일정, 있으면 그 사람의 개인 일정
   created_at: string
   // joined
   media?: EventMedia[]

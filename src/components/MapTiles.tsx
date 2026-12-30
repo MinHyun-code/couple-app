@@ -2,6 +2,7 @@ import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo
 import { PixelRatio, View } from 'react-native'
 import Reanimated, { runOnJS, useAnimatedReaction, useAnimatedStyle, type SharedValue } from 'react-native-reanimated'
 import Svg, { Path } from 'react-native-svg'
+import { visitLevel } from '../theme'
 import { REGION_VIEWBOX_SIZE, getRegionPiecesInRect } from '../data/regions'
 
 export type MapView = { scale: number; translateX: number; translateY: number }
@@ -12,6 +13,7 @@ const TILE = 256 // 조각 한 변(pt)
 const OVERLAP = 1 // 조각 사이에 실금이 보이지 않게 살짝 겹침
 const MAX_TILES = 40 // 메모리 한도. 넘으면 화면에서 먼 조각부터 버림
 const PIXEL = PixelRatio.get()
+export const EMPTY_REGION = '#EAE0DC' // 아직 안 간 곳
 
 const keyOf = (c: number, r: number) => `${c}/${r}`
 
@@ -29,13 +31,14 @@ function visibleRange(view: MapView, drawnScale: number, map: Size, fitted: Size
   }
 }
 
-const MapTile = React.memo(function MapTile({ col, row, unit, filledCodes, selectedCode, primary, deep, strokeWidth, selectedStrokeWidth }: {
+const MapTile = React.memo(function MapTile({ col, row, unit, visits, selectedCode, shades, background, deep, strokeWidth, selectedStrokeWidth }: {
   col: number
   row: number
   unit: number // 화면 1pt = viewBox 몇
-  filledCodes: Set<string>
+  visits: Record<string, number> // 지역 코드 → 다녀온 횟수
   selectedCode: string | null
-  primary: string
+  shades: [string, string, string] // 1번, 2~3번, 4번 이상
+  background: string
   deep: string
   strokeWidth: number
   selectedStrokeWidth: number
@@ -50,18 +53,21 @@ const MapTile = React.memo(function MapTile({ col, row, unit, filledCodes, selec
     return getRegionPiecesInRect(x - pad, y - pad, x + w + pad, y + w + pad)
   }, [x, y, w, unit])
 
-  const { empty, filled } = useMemo(() => ({
-    empty: pieces.filter(p => !filledCodes.has(p.code)).map(p => p.d).join(''),
-    filled: pieces.filter(p => filledCodes.has(p.code)).map(p => p.d).join(''),
-  }), [pieces, filledCodes])
+  // 색이 같은 지역끼리 한 도형으로 합쳐서 그린다: [안 간 곳, 1번, 2~3번, 4번 이상]
+  const byLevel = useMemo(() => {
+    const d = ['', '', '', '']
+    for (const piece of pieces) d[visitLevel(visits[piece.code] ?? 0)] += piece.d
+    return d
+  }, [pieces, visits])
   const selected = selectedCode ? pieces.find(p => p.code === selectedCode) : undefined
 
   return (
-    <View style={{ position: 'absolute', left: col * TILE - OVERLAP, top: row * TILE - OVERLAP, width: size, height: size, backgroundColor: '#fff' }}>
+    <View style={{ position: 'absolute', left: col * TILE - OVERLAP, top: row * TILE - OVERLAP, width: size, height: size, backgroundColor: background }}>
       {pieces.length > 0 && (
         <Svg viewBox={`${x} ${y} ${w} ${w}`} width={size} height={size}>
-          {!!empty && <Path d={empty} fill="#E7E1DC" stroke="#fff" strokeWidth={strokeWidth * unit} strokeLinejoin="round" />}
-          {!!filled && <Path d={filled} fill={primary} stroke="#fff" strokeWidth={strokeWidth * unit} strokeLinejoin="round" />}
+          {byLevel.map((d, level) => !!d && (
+            <Path key={level} d={d} fill={level === 0 ? EMPTY_REGION : shades[level - 1]} stroke={background} strokeWidth={strokeWidth * unit} strokeLinejoin="round" />
+          ))}
           {selected && <Path d={selected.d} fill="none" stroke={deep} strokeWidth={selectedStrokeWidth * unit} strokeLinejoin="round" />}
         </Svg>
       )}
@@ -80,9 +86,10 @@ type LayerProps = {
   live: SharedValue<MapView>
   mapSize: Size
   fittedSize: Size
-  filledCodes: Set<string>
+  visits: Record<string, number> // 지역 코드 → 다녀온 횟수
   selectedCode: string | null
-  primary: string
+  shades: [string, string, string] // 1번, 2~3번, 4번 이상
+  background: string
   deep: string
   strokeWidth: number
   selectedStrokeWidth: number

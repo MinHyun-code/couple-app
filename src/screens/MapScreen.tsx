@@ -1,21 +1,27 @@
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet, FlatList, Pressable,
-  ActivityIndicator, Keyboard, LayoutChangeEvent, GestureResponderEvent, Animated, Dimensions, PanResponder
+  ActivityIndicator, LayoutChangeEvent, GestureResponderEvent, Animated, Dimensions, PanResponder
 } from 'react-native'
 import { ResumableZoom, fitContainer, type ResumableZoomRefType, type PanGestureEvent } from 'react-native-zoom-toolkit'
 import type { GestureStateChangeEvent, LongPressGestureHandlerEventPayload } from 'react-native-gesture-handler'
 import { useSharedValue } from 'react-native-reanimated'
 import Svg, { Path } from 'react-native-svg'
+import { Image } from 'expo-image'
+import { Ionicons } from '@expo/vector-icons'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useRouter, useFocusEffect } from 'expo-router'
 import { format } from 'date-fns'
 import { ko } from 'date-fns/locale'
 import { calendarApi } from '../lib/api'
+import { parseDay } from '../lib/calendarTab'
 import { useCoupleStore, useThemeStore } from '../store'
 import { REGIONS, REGION_VIEWBOX, REGION_VIEWBOX_SIZE, getRegionBBox, findRegionAtPoint, warmUpRegionRings, type Region } from '../data/regions'
-import MapTiles, { type MapTilesRef, type MapView } from '../components/MapTiles'
+import BottomSheet from '../components/BottomSheet'
+import QuickBar from '../components/QuickBar'
+import MapTiles, { EMPTY_REGION, type MapTilesRef, type MapView } from '../components/MapTiles'
 import type { CalendarEvent } from '../types'
-import { FONT_HEADING, THEMES } from '../theme'
+import { COLORS, FONTS, THEMES, visitLevel, visitShades } from '../theme'
 
 const MAX_SCALE = 8
 const SCREEN_H = Dimensions.get('window').height
@@ -24,6 +30,15 @@ const STROKE_AT_MIN_ZOOM = 0.3
 const STROKE_AT_MAX_ZOOM = 0.5
 const SELECTED_STROKE_AT_MIN_ZOOM = 1.8
 const SELECTED_STROKE_AT_MAX_ZOOM = 1.2
+
+// 이 지역 일정 중 가장 최근 사진
+const photoOf = (list: CalendarEvent[]) => {
+  for (const e of list) {
+    const image = e.media?.find(m => m.media_type === 'image')
+    if (image) return image.thumbnail_url ?? image.url
+  }
+  return null
+}
 
 const strokesAt = (scale: number) => {
   const progress = (scale - 1) / (MAX_SCALE - 1)
@@ -37,10 +52,11 @@ const strokesAt = (scale: number) => {
 const BASE_RESOLUTION = 2
 
 // 지역 도형들. 확대/이동으로 화면이 다시 그려질 때 바뀐 게 없으면 건너뛰도록 memo
-const RegionPaths = React.memo(function RegionPaths({ regions, eventsByRegion, primary, deep, strokeWidth, selected, selectedStrokeWidth }: {
+const RegionPaths = React.memo(function RegionPaths({ regions, visits, shades, background, deep, strokeWidth, selected, selectedStrokeWidth }: {
   regions: Region[]
-  eventsByRegion: Record<string, CalendarEvent[]>
-  primary: string
+  visits: Record<string, number>
+  shades: [string, string, string]
+  background: string
   deep: string
   strokeWidth: number
   selected: Region | null
@@ -48,17 +64,20 @@ const RegionPaths = React.memo(function RegionPaths({ regions, eventsByRegion, p
 }) {
   return (
     <>
-      {regions.map(r => (
+      {regions.map(r => {
+        const level = visitLevel(visits[r.code] ?? 0)
+        return (
         <Path
           key={r.code}
           d={r.d}
-          fill={eventsByRegion[r.code]?.length ? primary : '#E7E1DC'}
-          stroke="#fff"
+          fill={level === 0 ? EMPTY_REGION : shades[level - 1]}
+          stroke={background}
           strokeWidth={strokeWidth}
           strokeLinejoin="round"
           vectorEffect="non-scaling-stroke"
         />
-      ))}
+        )
+      })}
       {selected && (
         <Path
           d={selected.d}
@@ -73,11 +92,17 @@ const RegionPaths = React.memo(function RegionPaths({ regions, eventsByRegion, p
   )
 })
 
+// 이 지역이 화면에서 이보다 작으면(pt) 손가락으로 누르기 어려워서 먼저 그 근처를 확대한다 (서울의 구 등)
+const TAPPABLE = 18
+
 export default function MapScreen() {
+  const insets = useSafeAreaInsets()
   const router = useRouter()
   const couple = useCoupleStore(s => s.couple)
   const coupleId = couple?.id
-  const { color: primary, deep, bg } = THEMES[useThemeStore(s => s.themeKey)]
+  const themeKey = useThemeStore(s => s.themeKey)
+  const { color: primary, deep, bg } = THEMES[themeKey]
+  const shades = useMemo(() => visitShades(themeKey), [themeKey])
   const zoomRef = useRef<ResumableZoomRefType>(null)
   // 확대는 이미 그려진 그림을 늘리는 방식이라 선이 흐려지고 깨진다.
   // 그래서 배율이 정해지면 화면 해상도의 조각으로 그린 MapTiles를 위에 덮는다.
@@ -118,6 +143,9 @@ export default function MapScreen() {
   const [selectedRegion, setSelectedRegion] = useState<Region | null>(null)
   const [sheetVisible, setSheetVisible] = useState(false)
   const sheetAnim = useRef(new Animated.Value(SCREEN_H)).current
+  const [searchVisible, setSearchVisible] = useState(false)
+  const [showList, setShowList] = useState(false)
+  const [sort, setSort] = useState<'often' | 'recent'>('often')
   const [searchText, setSearchText] = useState('')
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 })
 
@@ -126,7 +154,9 @@ export default function MapScreen() {
     setLoading(true)
     try {
       const data = await calendarApi.getAllWithRegion(coupleId)
-      setEvents(data)
+      // 함께 다녀온 곳만: 개인 일정과 아직 오지 않은 일정은 뺀다
+      const today = format(new Date(), 'yyyy-MM-dd')
+      setEvents(data.filter(e => !e.owner_id && e.event_date <= today))
     } catch {} finally {
       setLoading(false)
     }
@@ -143,7 +173,17 @@ export default function MapScreen() {
     return map
   }, [events])
 
-  const filledCodes = useMemo(() => new Set(Object.keys(eventsByRegion)), [eventsByRegion])
+  const visits = useMemo(
+    () => Object.fromEntries(Object.entries(eventsByRegion).map(([code, list]) => [code, list.length])),
+    [eventsByRegion]
+  )
+  // 다녀온 곳 목록 (일정은 최근 날짜 순으로 들어 있어서 첫 번째가 마지막으로 간 날)
+  const places = useMemo(() => Object.entries(eventsByRegion)
+    .flatMap(([code, list]) => {
+      const region = REGIONS.find(r => r.code === code)
+      return region ? [{ region, count: list.length, last: list[0].event_date, photo: photoOf(list) }] : []
+    })
+    .sort((a, b) => (sort === 'often' ? b.count - a.count : 0) || b.last.localeCompare(a.last)), [eventsByRegion, sort])
 
   const searchResults = useMemo(() => {
     const q = searchText.trim()
@@ -172,7 +212,7 @@ export default function MapScreen() {
     y: y * (REGION_VIEWBOX_SIZE.height / fittedSize.height),
   })
 
-  // 어두운 배경은 애니메이션 없이 즉시 나타나고 사라짐, 시트만 슬라이드
+  // 지도는 그대로 두고 시트만 아래에서 올라온다
   const openSheet = useCallback((region: Region) => {
     setSelectedRegion(region)
     setSheetVisible(true)
@@ -180,7 +220,8 @@ export default function MapScreen() {
   }, [sheetAnim])
 
   const closeSheet = useCallback(() => {
-    Animated.timing(sheetAnim, { toValue: SCREEN_H, duration: 240, useNativeDriver: true }).start(() => {
+    Animated.timing(sheetAnim, { toValue: SCREEN_H, duration: 240, useNativeDriver: true }).start(({ finished }) => {
+      if (!finished) return // 닫히는 중에 다른 지역을 눌러 다시 열린 경우
       setSheetVisible(false)
       setSelectedRegion(null)
     })
@@ -221,14 +262,31 @@ export default function MapScreen() {
     }
   }
 
-  const selectRegionAt = useCallback((absoluteX: number, absoluteY: number) => {
+  // 확대하지 않았을 때 이 지역이 차지하는 크기(pt)
+  const regionSizeOnScreen = (region: Region) => {
+    const bbox = getRegionBBox(region.code)
+    if (!bbox || fittedSize.width === 0) return 0
+    return Math.max(bbox.maxX - bbox.minX, bbox.maxY - bbox.minY) * (fittedSize.width / REGION_VIEWBOX_SIZE.width)
+  }
+
+  const selectRegionAt = (absoluteX: number, absoluteY: number) => {
     if (fittedSize.width === 0) return
     const child = absoluteToChild(absoluteX, absoluteY)
     if (!child) return
     const { x, y } = childToViewBox(child.x, child.y)
     const region = findRegionAtPoint(x, y)
-    if (region) openSheet(region)
-  }, [fittedSize.width, mapOrigin, openSheet])
+    if (!region) return
+    const scale = zoomRef.current?.getState().scale ?? 1
+    const size = regionSizeOnScreen(region)
+    if (size && size * scale < TAPPABLE && scale < MAX_SCALE - 0.1) {
+      // 너무 작은 곳: 누른 자리를 먼저 확대하고, 거기서 다시 고르게 한다
+      closeSheet()
+      zoomRef.current?.zoom(Math.min(MAX_SCALE, Math.max(4, 44 / size)), child)
+      scheduleRedraw(380)
+      return
+    }
+    focusOnRegion(region)
+  }
 
   const handleMapTap = (e: GestureResponderEvent) => selectRegionAt(e.nativeEvent.pageX, e.nativeEvent.pageY)
 
@@ -253,59 +311,52 @@ export default function MapScreen() {
     if (!bbox || fittedSize.width === 0) return
 
     const childScale = fittedSize.width / REGION_VIEWBOX_SIZE.width
-    const regionSize = Math.max(bbox.maxX - bbox.minX, bbox.maxY - bbox.minY) * childScale
+    const regionSize = regionSizeOnScreen(region)
     const desiredSize = 0.22 * Math.min(mapSize.width, mapSize.height)
-    const targetScale = Math.min(Math.max(desiredSize / Math.max(regionSize, 1), 1.6), 4.5)
+    const targetScale = Math.min(Math.max(desiredSize / Math.max(regionSize, 1), 1.6), MAX_SCALE)
 
-    zoomRef.current?.zoom(targetScale, { x: bbox.cx * childScale, y: bbox.cy * childScale })
+    // 시트가 아래쪽을 가리므로 지역이 화면 위쪽에 오도록 중심을 조금 아래로 잡는다
+    const below = (mapSize.height * 0.22) / targetScale
+    zoomRef.current?.zoom(targetScale, { x: bbox.cx * childScale, y: bbox.cy * childScale + below })
     // 확대 애니메이션(0.3초)이 끝난 뒤 새로 그린다
     scheduleRedraw(380)
   }, [fittedSize.width, mapSize, openSheet])
 
   const showWholeMap = () => {
+    closeSheet()
     zoomRef.current?.reset(true)
     scheduleRedraw(380)
   }
 
   const handleSelectSearch = (region: Region) => {
-    Keyboard.dismiss()
+    setSearchVisible(false)
+    setShowList(false)
     setSearchText('')
-    focusOnRegion(region)
+    setTimeout(() => focusOnRegion(region), 250) // 창이 닫힌 뒤에 확대가 보이게
   }
 
   return (
-    <View style={[styles.container, { backgroundColor: bg }]}>
-      <View style={styles.searchWrap}>
-        <TextInput
-          style={styles.searchInput}
-          placeholder="지역 검색 (예: 강남구)"
-          placeholderTextColor="#bbb"
-          value={searchText}
-          onChangeText={setSearchText}
-          returnKeyType="search"
-        />
-        {searchText.length > 0 && (
-          <TouchableOpacity style={styles.searchClear} onPress={() => setSearchText('')}>
-            <Text style={styles.searchClearText}>✕</Text>
-          </TouchableOpacity>
-        )}
-        {searchResults.length > 0 && (
-          <View style={styles.searchDropdown}>
-            <FlatList
-              data={searchResults}
-              keyExtractor={r => r.code}
-              keyboardShouldPersistTaps="always"
-              style={{ maxHeight: 260 }}
-              renderItem={({ item }) => (
-                <TouchableOpacity style={styles.searchResultRow} onPress={() => handleSelectSearch(item)}>
-                  <Text style={styles.searchResultEmoji}>📍</Text>
-                  <Text style={styles.searchResultText}>{item.fullName}</Text>
-                </TouchableOpacity>
-              )}
-            />
-          </View>
-        )}
-      </View>
+    <View style={[styles.container, { backgroundColor: bg, paddingTop: insets.top }]}>
+      <TouchableOpacity style={styles.top} onPress={() => setShowList(true)} disabled={places.length === 0} activeOpacity={0.7}>
+        <View style={styles.topRow}>
+          <Text style={styles.topText}>
+            {places.length === 0 ? '함께 간 곳을 채워보세요' : <>함께 <Text style={{ fontFamily: FONTS.extra, color: deep }}>{places.length}곳</Text>에 다녀왔어요</>}
+          </Text>
+          {places.length > 0 && <Ionicons name="chevron-forward" size={18} color={COLORS.sub} />}
+        </View>
+        {places.length === 0
+          ? <Text style={styles.legendText}>일정에 지역을 넣으면 지도에 색이 칠해져요</Text>
+          : (
+            <View style={styles.legend}>
+              {['1번', '2~3번', '4번 이상'].map((label, i) => (
+                <View key={label} style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: shades[i] }]} />
+                  <Text style={styles.legendText}>{label}</Text>
+                </View>
+              ))}
+            </View>
+          )}
+      </TouchableOpacity>
 
       {loading && events.length === 0 ? (
         <View style={styles.loadingWrap}>
@@ -341,8 +392,9 @@ export default function MapScreen() {
                   >
                     <RegionPaths
                       regions={REGIONS}
-                      eventsByRegion={eventsByRegion}
-                      primary={primary}
+                      visits={visits}
+                      shades={shades}
+                      background={bg}
                       deep={deep}
                       strokeWidth={strokeWidth * baseStrokeRatio}
                       selected={selectedRegion}
@@ -359,9 +411,10 @@ export default function MapScreen() {
                 live={live}
                 mapSize={mapSize}
                 fittedSize={fittedSize}
-                filledCodes={filledCodes}
+                visits={visits}
                 selectedCode={selectedRegion?.code ?? null}
-                primary={primary}
+                shades={shades}
+                background={bg}
                 deep={deep}
                 strokesAt={strokesAt}
                 onSettled={handleSettled}
@@ -369,6 +422,7 @@ export default function MapScreen() {
             )}
             {settledScale > 1.01 && (
               <TouchableOpacity style={styles.wholeMapButton} onPress={showWholeMap}>
+                <Ionicons name="contract-outline" size={16} color={deep} />
                 <Text style={[styles.wholeMapText, { color: deep }]}>전체 지도</Text>
               </TouchableOpacity>
             )}
@@ -376,105 +430,163 @@ export default function MapScreen() {
         </View>
       )}
 
+      {!sheetVisible && <QuickBar icon="search" placeholder="지역을 검색해보세요" color={primary} onPress={() => setSearchVisible(true)} />}
+
+      {/* 누른 지역에서 보낸 날들 */}
       {sheetVisible && (
-        <>
-          <Pressable style={styles.overlay} onPress={closeSheet} />
-          <Animated.View style={[styles.sheet, { transform: [{ translateY: sheetAnim }] }]}>
-            <View style={styles.handleArea} {...sheetPan.panHandlers}>
-              <View style={styles.handle} />
+        <Animated.View style={[styles.sheet, { transform: [{ translateY: sheetAnim }] }]}>
+          <View style={styles.handleArea} {...sheetPan.panHandlers}>
+            <View style={styles.handle} />
+            <View style={styles.sheetHead}>
+              <View style={styles.flex1}>
+                <Text style={styles.sheetTitle}>{selectedRegion?.name}</Text>
+                <Text style={styles.sheetSub}>
+                  {selectedRegion?.province}{selectedEvents.length > 0 ? `, ${selectedEvents.length}번 다녀왔어요` : ''}
+                </Text>
+              </View>
+              <TouchableOpacity onPress={closeSheet} hitSlop={12} accessibilityLabel="닫기">
+                <Ionicons name="close" size={24} color={COLORS.sub} />
+              </TouchableOpacity>
             </View>
-            <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>{selectedRegion?.fullName}</Text>
-            </View>
-            <FlatList
-              data={selectedEvents}
-              keyExtractor={item => item.id}
-              contentContainerStyle={styles.eventList}
-              ListEmptyComponent={<Text style={styles.emptyText}>이 지역의 일정이 없어요</Text>}
-              renderItem={({ item }) => (
-                <TouchableOpacity
-                  style={styles.eventCard}
-                  onPress={() => { closeSheet(); router.push(`/event/${item.id}` as any) }}
-                >
-                  {item.category === 'anniversary' && !!item.icon && <Text style={styles.eventEmoji}>{item.icon}</Text>}
-                  <View style={styles.eventBody}>
+          </View>
+          <FlatList
+            data={selectedEvents}
+            keyExtractor={item => item.id}
+            contentContainerStyle={styles.eventList}
+            ListEmptyComponent={<Text style={styles.emptyText}>아직 함께 간 적이 없어요</Text>}
+            renderItem={({ item }) => {
+              const photo = photoOf([item])
+              return (
+                <TouchableOpacity style={styles.eventRow} onPress={() => { closeSheet(); router.push(`/event/${item.id}` as any) }} activeOpacity={0.7}>
+                  {photo && <Image source={{ uri: photo }} style={styles.eventPhoto} contentFit="cover" cachePolicy="memory-disk" />}
+                  <View style={styles.flex1}>
                     <Text style={styles.eventTitle} numberOfLines={1}>{item.title}</Text>
-                    <Text style={styles.eventDate}>{format(new Date(item.event_date), 'yyyy년 M월 d일 (E)', { locale: ko })}</Text>
+                    <Text style={styles.eventDate}>{format(parseDay(item.event_date), 'yyyy년 M월 d일 (E)', { locale: ko })}</Text>
                   </View>
-                  <Text style={styles.chevron}>›</Text>
+                  <Ionicons name="chevron-forward" size={18} color={COLORS.faint} />
                 </TouchableOpacity>
-              )}
-            />
-          </Animated.View>
-        </>
+              )
+            }}
+          />
+        </Animated.View>
       )}
+
+      {/* 다녀온 곳 목록: 지도 상태를 유지하려고 위에 덮어서 보여준다 */}
+      {showList && (
+        <View style={[styles.listCover, { backgroundColor: bg, paddingTop: insets.top }]}>
+          <TouchableOpacity style={styles.backRow} onPress={() => setShowList(false)} accessibilityLabel="뒤로">
+            <Ionicons name="chevron-back" size={26} color={COLORS.ink} />
+            <Text style={styles.backTitle}>함께 간 곳 {places.length}곳</Text>
+          </TouchableOpacity>
+          <View style={styles.sortRow}>
+            {([['often', '자주 간 순'], ['recent', '최근 순']] as const).map(([key, label]) => (
+              <TouchableOpacity key={key} onPress={() => setSort(key)} hitSlop={8}>
+                <Text style={[styles.sortText, sort === key && styles.sortOn]}>{label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <FlatList
+            data={places}
+            keyExtractor={item => item.region.code}
+            contentContainerStyle={styles.placeList}
+            renderItem={({ item }) => (
+              <TouchableOpacity style={styles.placeRow} onPress={() => handleSelectSearch(item.region)} activeOpacity={0.7}>
+                <View style={styles.flex1}>
+                  <Text style={styles.eventTitle} numberOfLines={1}>{item.region.name}</Text>
+                  <Text style={styles.eventDate}>{item.region.province}</Text>
+                </View>
+                {item.photo && <Image source={{ uri: item.photo }} style={styles.placePhoto} contentFit="cover" cachePolicy="memory-disk" />}
+                <Text style={[styles.placeCount, { color: deep }]}>{item.count}번</Text>
+              </TouchableOpacity>
+            )}
+          />
+        </View>
+      )}
+
+      <BottomSheet visible={searchVisible} onClose={() => setSearchVisible(false)}>
+        <View style={styles.searchField}>
+          <Ionicons name="search" size={20} color={COLORS.sub} />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="지역 검색 (예: 강남구)"
+            placeholderTextColor={COLORS.sub}
+            selectionColor={primary}
+            value={searchText}
+            onChangeText={setSearchText}
+            returnKeyType="search"
+            clearButtonMode="while-editing"
+            autoFocus
+          />
+        </View>
+        <FlatList
+          data={searchResults}
+          keyExtractor={r => r.code}
+          keyboardShouldPersistTaps="always"
+          style={styles.searchList}
+          ListEmptyComponent={searchText.trim() ? <Text style={styles.emptyText}>검색 결과가 없어요</Text> : undefined}
+          renderItem={({ item }) => (
+            <TouchableOpacity style={styles.searchRow} onPress={() => handleSelectSearch(item)}>
+              <Text style={styles.eventTitle}>{item.fullName}</Text>
+              {!!visits[item.code] && <Text style={[styles.placeCount, { color: deep }]}>{visits[item.code]}번</Text>}
+            </TouchableOpacity>
+          )}
+        />
+      </BottomSheet>
     </View>
   )
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  flex1: { flex: 1 },
   loadingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center' },
 
-  searchWrap: { paddingHorizontal: 16, marginTop: 12, marginBottom: 10, position: 'relative', zIndex: 20 },
-  searchInput: {
-    fontFamily: FONT_HEADING, fontSize: 15, color: '#333',
-    backgroundColor: '#fff', borderRadius: 14, paddingHorizontal: 16, paddingRight: 40,
-    height: 48, textAlignVertical: 'center',
-    borderWidth: 1.5, borderColor: '#f0ebe8',
-  },
-  searchClear: { position: 'absolute', right: 28, top: 10, padding: 6 },
-  searchClearText: { fontFamily: FONT_HEADING, fontSize: 14, color: '#bbb' },
-  searchDropdown: {
-    position: 'absolute', top: 52, left: 16, right: 16,
-    backgroundColor: '#fff', borderRadius: 14, borderWidth: 1.5, borderColor: '#f0ebe8',
-    shadowColor: '#3D2C3B', shadowOpacity: 0.1, shadowRadius: 12, shadowOffset: { width: 0, height: 6 },
-    elevation: 6, overflow: 'hidden',
-  },
-  searchResultRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    paddingHorizontal: 16, paddingVertical: 13,
-    borderBottomWidth: 1, borderColor: '#f5f5f5',
-  },
-  searchResultEmoji: { fontSize: 13 },
-  searchResultText: { fontFamily: FONT_HEADING, fontSize: 14, color: '#333' },
+  top: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 6 },
+  topRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  topText: { fontFamily: FONTS.semi, fontSize: 19, color: COLORS.ink },
+  legend: { flexDirection: 'row', gap: 14, marginTop: 8 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  legendDot: { width: 11, height: 11, borderRadius: 4 },
+  legendText: { fontFamily: FONTS.medium, fontSize: 13, color: COLORS.sub, marginTop: 1 },
 
+  mapWrap: { flex: 1, paddingHorizontal: 4, marginBottom: 74, overflow: 'hidden' }, // 아래 검색창 자리
   wholeMapButton: {
-    position: 'absolute', top: 8, right: 8, paddingHorizontal: 14, paddingVertical: 9,
-    backgroundColor: '#fff', borderRadius: 14, borderWidth: 1.5, borderColor: '#f0ebe8',
+    position: 'absolute', top: 8, left: 14, flexDirection: 'row', alignItems: 'center', gap: 6,
+    height: 38, paddingHorizontal: 13, backgroundColor: '#fff', borderRadius: 13,
+    shadowColor: COLORS.ink, shadowOpacity: 0.12, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 4,
   },
-  wholeMapText: { fontFamily: FONT_HEADING, fontSize: 13 },
+  wholeMapText: { fontFamily: FONTS.bold, fontSize: 14 },
 
-  mapWrap: {
-    flex: 1, marginHorizontal: 12, marginBottom: 12, borderRadius: 18, overflow: 'hidden',
-    backgroundColor: '#fff', padding: 6,
-    shadowColor: '#3D2C3B', shadowOpacity: 0.06, shadowRadius: 10, shadowOffset: { width: 0, height: 4 },
-    elevation: 3,
-  },
-
-  overlay: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.35)', zIndex: 30 },
   sheet: {
-    position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 30,
-    backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24,
-    paddingTop: 4, maxHeight: '75%',
+    position: 'absolute', bottom: 0, left: 0, right: 0, maxHeight: '55%',
+    backgroundColor: '#fff', borderTopLeftRadius: 26, borderTopRightRadius: 26,
+    shadowColor: COLORS.ink, shadowOpacity: 0.1, shadowRadius: 16, shadowOffset: { width: 0, height: -4 }, elevation: 10,
   },
-  handleArea: { paddingVertical: 10, alignItems: 'center' },
-  handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: '#e0e0e0' },
-  sheetHeader: {
-    alignItems: 'center',
-    paddingHorizontal: 20, marginBottom: 8,
-  },
-  sheetTitle: { fontFamily: FONT_HEADING, fontSize: 18, color: '#111' },
-  eventList: { paddingHorizontal: 16, paddingBottom: 24, gap: 10 },
-  eventCard: {
-    flexDirection: 'row', alignItems: 'center',
-    backgroundColor: '#fff', borderRadius: 14, padding: 14,
-    borderWidth: 1.5, borderColor: '#f0f0f0', gap: 12,
-  },
-  eventEmoji: { fontSize: 22 },
-  eventBody: { flex: 1 },
-  eventTitle: { fontFamily: FONT_HEADING, fontSize: 15, fontWeight: '600', color: '#222' },
-  eventDate: { fontFamily: FONT_HEADING, fontSize: 15, color: '#aaa', marginTop: 2 },
-  chevron: { fontFamily: FONT_HEADING, fontSize: 22, color: '#ccc' },
-  emptyText: { fontFamily: FONT_HEADING, textAlign: 'center', color: '#bbb', fontSize: 14, lineHeight: 22, marginTop: 20 },
+  handleArea: { paddingTop: 10, paddingHorizontal: 20, paddingBottom: 6 },
+  handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: '#E8DAE0', alignSelf: 'center', marginBottom: 12 },
+  sheetHead: { flexDirection: 'row', alignItems: 'center' },
+  sheetTitle: { fontFamily: FONTS.bold, fontSize: 21, color: COLORS.ink },
+  sheetSub: { fontFamily: FONTS.medium, fontSize: 15, color: COLORS.sub, marginTop: 1 },
+  eventList: { paddingHorizontal: 20, paddingBottom: 16 },
+  eventRow: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: 14, borderTopWidth: 1, borderTopColor: COLORS.line },
+  eventPhoto: { width: 60, height: 60, borderRadius: 13, backgroundColor: COLORS.field },
+  eventTitle: { fontFamily: FONTS.semi, fontSize: 16, color: COLORS.ink },
+  eventDate: { fontFamily: FONTS.medium, fontSize: 14, color: COLORS.sub, marginTop: 2 },
+  emptyText: { fontFamily: FONTS.medium, fontSize: 15, color: COLORS.sub, paddingVertical: 20 },
+
+  listCover: { ...StyleSheet.absoluteFill },
+  backRow: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 56, paddingHorizontal: 14 },
+  backTitle: { fontFamily: FONTS.bold, fontSize: 20, color: COLORS.ink },
+  sortRow: { flexDirection: 'row', gap: 16, paddingHorizontal: 20, paddingBottom: 6 },
+  sortText: { fontFamily: FONTS.semi, fontSize: 15, color: '#A8979F' },
+  sortOn: { fontFamily: FONTS.bold, color: COLORS.ink },
+  placeList: { paddingHorizontal: 20, paddingBottom: 24 },
+  placeRow: { minHeight: 70, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1, borderBottomColor: COLORS.line },
+  placePhoto: { width: 46, height: 46, borderRadius: 13, backgroundColor: COLORS.field },
+  placeCount: { minWidth: 34, textAlign: 'right', fontFamily: FONTS.bold, fontSize: 16 },
+
+  searchField: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 52, borderRadius: 14, backgroundColor: COLORS.field, paddingHorizontal: 16 },
+  searchInput: { flex: 1, height: 52, fontFamily: FONTS.medium, fontSize: 16, color: COLORS.ink },
+  searchList: { height: 280, marginTop: 6 },
+  searchRow: { minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: COLORS.line },
 })

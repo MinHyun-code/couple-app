@@ -2,7 +2,7 @@ import { Tabs } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useCoupleStore, useThemeStore } from '../../src/store'
-import { FONT_HEADING, THEMES } from '../../src/theme'
+import { COLORS, FONT_HEADING, FONTS, THEMES } from '../../src/theme'
 
 export default function TabLayout() {
   const insets = useSafeAreaInsets()
@@ -16,8 +16,8 @@ export default function TabLayout() {
   return (
     <Tabs
       screenOptions={{
-        tabBarActiveTintColor: theme.color,
-        tabBarInactiveTintColor: '#C9BDB8',
+        tabBarActiveTintColor: theme.deep,
+        tabBarInactiveTintColor: COLORS.sub,
         tabBarStyle: {
           backgroundColor: '#FFFDFB',
           borderTopWidth: 1,
@@ -25,10 +25,10 @@ export default function TabLayout() {
           paddingBottom: insets.bottom + 4,
           height: 60 + insets.bottom,
         },
-        tabBarLabelStyle: { fontFamily: FONT_HEADING, fontSize: 12 },
+        tabBarLabelStyle: { fontFamily: FONT_HEADING, fontSize: 11 },
         headerStyle: { backgroundColor: theme.bg },
         headerShadowVisible: false,
-        headerTitleStyle: { fontFamily: FONT_HEADING, color: '#3D2C3B', fontSize: 17 },
+        headerTitleStyle: { fontFamily: FONTS.bold, color: COLORS.ink, fontSize: 17 },
       }}
     >
       <Tabs.Screen
@@ -48,7 +48,7 @@ export default function TabLayout() {
           tabBarIcon: ({ focused, color }) => (
             <Ionicons name={focused ? 'heart' : 'heart-outline'} size={24} color={color} />
           ),
-          headerTitle: '우리의 버킷리스트',
+          headerShown: false,
           href: showBucketList ? undefined : null,
         }}
       />
@@ -70,7 +70,7 @@ export default function TabLayout() {
           tabBarIcon: ({ focused, color }) => (
             <Ionicons name={focused ? 'map' : 'map-outline'} size={24} color={color} />
           ),
-          headerTitle: '우리의 지도',
+          headerShown: false,
           href: showMap ? undefined : null,
         }}
       />

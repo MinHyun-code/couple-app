@@ -1,15 +1,18 @@
 import React, { useState, useRef } from 'react'
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity,
-  Dimensions, ViewToken, ActivityIndicator,
-  Modal, TextInput, KeyboardAvoidingView, Platform, Alert
+  Dimensions, ViewToken, ActivityIndicator
 } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import Animated, { useSharedValue, useAnimatedStyle, withTiming, withSpring, runOnJS } from 'react-native-reanimated'
 import { WebView } from 'react-native-webview'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { Ionicons } from '@expo/vector-icons'
+import { ConfirmSheet } from '../components/BottomSheet'
+import ReelsSheet from '../components/ReelsSheet'
+import { useThemeStore } from '../store'
 import type { InstagramLink } from '../types'
-import { FONT_HEADING, PINK } from '../theme'
+import { FONTS, THEMES } from '../theme'
 
 const { height: SCREEN_HEIGHT, width: SCREEN_WIDTH } = Dimensions.get('window')
 
@@ -63,8 +66,8 @@ export default function ReelViewerScreen({ title, links, initialIndex, onClose, 
   const [currentIndex, setCurrentIndex] = useState(initialIndex)
   // 등록된 릴스가 하나도 없으면 빈 화면 대신 바로 링크 추가 시트를 띄워준다
   const [showAddModal, setShowAddModal] = useState(links.length === 0)
-  const [urlInput, setUrlInput] = useState('')
-  const [memoInput, setMemoInput] = useState('')
+  const [deletingUrl, setDeletingUrl] = useState<string | null>(null)
+  const { color, deep } = THEMES[useThemeStore(s => s.themeKey)]
 
   const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken[] }) => {
     if (viewableItems.length > 0) {
@@ -98,22 +101,6 @@ export default function ReelViewerScreen({ title, links, initialIndex, onClose, 
     transform: [{ translateX: translateX.value }],
   }))
 
-  const handleAdd = () => {
-    const trimmed = urlInput.trim()
-    if (!trimmed) return
-    onAddLink(trimmed, memoInput.trim() || null)
-    setUrlInput('')
-    setMemoInput('')
-    setShowAddModal(false)
-  }
-
-  const handleDelete = (url: string) => {
-    Alert.alert('삭제', '이 릴스를 삭제할까요?', [
-      { text: '취소' },
-      { text: '삭제', style: 'destructive', onPress: () => onDeleteLink(url) },
-    ])
-  }
-
   return (
     <GestureDetector gesture={closeGesture}>
       <Animated.View style={[styles.container, animatedStyle]}>
@@ -131,8 +118,8 @@ export default function ReelViewerScreen({ title, links, initialIndex, onClose, 
         ListEmptyComponent={
           <View style={[styles.empty, { paddingTop: insets.top + 68 }]}>
             <Text style={styles.emptyText}>아직 담아둔 릴스가 없어요</Text>
-            <TouchableOpacity style={styles.emptyBtn} onPress={() => setShowAddModal(true)}>
-              <Text style={styles.emptyBtnText}>+ 링크 담기</Text>
+            <TouchableOpacity style={[styles.emptyBtn, { backgroundColor: deep }]} onPress={() => setShowAddModal(true)}>
+              <Text style={styles.emptyBtnText}>릴스 담기</Text>
             </TouchableOpacity>
           </View>
         }
@@ -180,16 +167,19 @@ export default function ReelViewerScreen({ title, links, initialIndex, onClose, 
               {/* 카드 아래 정보 영역 */}
               <View style={[styles.infoBlock, { paddingBottom: insets.bottom + 20 }]}>
                 <View style={styles.metaRow}>
-                  <TouchableOpacity onPress={() => onToggleLike(item.url)} hitSlop={8}>
-                    <Text style={styles.heart}>{item.liked ? '❤️' : '🤍'}</Text>
+                  <View style={styles.metaText}>
+                    <Text style={styles.memo} numberOfLines={2}>{item.memo || title}</Text>
+                    {!!item.memo && <Text style={styles.subtitle} numberOfLines={1}>{title}</Text>}
+                  </View>
+                  <TouchableOpacity onPress={() => onToggleLike(item.url)} hitSlop={10} accessibilityLabel={item.liked ? '좋아요 취소' : '좋아요'}>
+                    <Ionicons name={item.liked ? 'heart' : 'heart-outline'} size={28} color={item.liked ? color : '#fff'} />
                   </TouchableOpacity>
-                  <Text style={styles.memo} numberOfLines={2}>{item.memo || title}</Text>
-                  <TouchableOpacity onPress={() => handleDelete(item.url)} hitSlop={8}>
-                    <Text style={styles.trash}>🗑</Text>
+                  <TouchableOpacity onPress={() => setDeletingUrl(item.url)} hitSlop={10} accessibilityLabel="릴스 빼기">
+                    <Ionicons name="trash-outline" size={25} color="#fff" />
                   </TouchableOpacity>
                 </View>
                 {index < links.length - 1 && (
-                  <Text style={styles.hint}>︿ 위로 넘기면 다음 영상</Text>
+                  <Text style={styles.hint}>위로 넘기면 다음 영상</Text>
                 )}
               </View>
             </View>
@@ -197,59 +187,33 @@ export default function ReelViewerScreen({ title, links, initialIndex, onClose, 
         }}
       />
 
-      {/* 떠 있는 상단 필 버튼 */}
+      {/* 위쪽: 닫기 · 몇 번째 · 담기 */}
       <View style={[styles.topBar, { paddingTop: insets.top + 10 }]} pointerEvents="box-none">
-        <TouchableOpacity style={styles.pill} onPress={onClose}>
-          <Text style={styles.pillText}>담아둔 영상 {links.length}</Text>
+        <TouchableOpacity style={styles.close} onPress={onClose} hitSlop={8} accessibilityLabel="닫기">
+          <Ionicons name="close" size={28} color="#fff" />
         </TouchableOpacity>
+        {links.length > 0 && <Text style={styles.count}>{Math.min(currentIndex + 1, links.length)} / {links.length}</Text>}
         <TouchableOpacity style={styles.pill} onPress={() => setShowAddModal(true)}>
-          <Text style={styles.pillText}>+ 링크 담기</Text>
+          <Text style={styles.pillText}>릴스 담기</Text>
         </TouchableOpacity>
       </View>
 
-      {/* 링크 추가 */}
-      <Modal visible={showAddModal} transparent animationType="slide">
-        <KeyboardAvoidingView
-          style={styles.modalOverlay}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
-          <View style={[styles.modalBox, { paddingBottom: insets.bottom + 24 }]}>
-            <Text style={styles.modalTitle}>같이 볼 영상 담기</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="instagram.com/reel/..."
-              placeholderTextColor="#777"
-              value={urlInput}
-              onChangeText={setUrlInput}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              autoFocus
-            />
-            <TextInput
-              style={styles.modalInput}
-              placeholder="메모 (선택) — 여기 가보자!"
-              placeholderTextColor="#777"
-              value={memoInput}
-              onChangeText={setMemoInput}
-            />
-            <View style={styles.modalBtns}>
-              <TouchableOpacity
-                onPress={() => { setShowAddModal(false); setUrlInput(''); setMemoInput('') }}
-              >
-                <Text style={styles.modalCancel}>닫기</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.modalConfirm, !urlInput.trim() && { opacity: 0.4 }]}
-                onPress={handleAdd}
-                disabled={!urlInput.trim()}
-              >
-                <Text style={styles.modalConfirmText}>담기</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      <ReelsSheet
+        visible={showAddModal}
+        links={links}
+        onClose={() => setShowAddModal(false)}
+        onAdd={onAddLink}
+        onDelete={onDeleteLink}
+      />
+      <ConfirmSheet
+        visible={!!deletingUrl}
+        title="이 릴스를 뺄까요?"
+        message={'담아둔 목록에서만 빠지고,\n인스타그램 원본은 그대로 있어요.'}
+        action="빼기"
+        color={deep}
+        onClose={() => setDeletingUrl(null)}
+        onConfirm={() => { if (deletingUrl) onDeleteLink(deletingUrl); setDeletingUrl(null) }}
+      />
       </Animated.View>
     </GestureDetector>
   )
@@ -259,20 +223,22 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#0b0b0d' },
 
   empty: { height: SCREEN_HEIGHT, alignItems: 'center', justifyContent: 'center', gap: 14 },
-  emptyText: { fontFamily: FONT_HEADING, color: '#999', fontSize: 15 },
-  emptyBtn: { backgroundColor: PINK, paddingHorizontal: 22, paddingVertical: 12, borderRadius: 24 },
-  emptyBtnText: { fontFamily: FONT_HEADING, color: '#fff', fontSize: 15, fontWeight: '700' },
+  emptyText: { fontFamily: FONTS.semi, color: '#999', fontSize: 15 },
+  emptyBtn: { paddingHorizontal: 22, paddingVertical: 12, borderRadius: 24 },
+  emptyBtnText: { fontFamily: FONTS.semi, color: '#fff', fontSize: 15 },
 
   topBar: {
     position: 'absolute', top: 0, left: 0, right: 0,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingHorizontal: 20,
   },
+  close: { width: 44, height: 38, justifyContent: 'center' },
+  count: { fontFamily: FONTS.bold, fontSize: 16, color: '#fff' },
   pill: {
     backgroundColor: 'rgba(255,255,255,0.14)',
-    borderRadius: 20, paddingHorizontal: 16, paddingVertical: 9,
+    borderRadius: 12, paddingHorizontal: 13, paddingVertical: 9,
   },
-  pillText: { fontFamily: FONT_HEADING, fontSize: 14, color: '#fff', fontWeight: '600' },
+  pillText: { fontFamily: FONTS.semi, fontSize: 14, color: '#fff' },
 
   slide: { paddingHorizontal: 20, backgroundColor: '#0b0b0d' },
 
@@ -298,27 +264,9 @@ const styles = StyleSheet.create({
   progressBarActive: { backgroundColor: '#fff' },
 
   infoBlock: { paddingTop: 16, gap: 6 },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  heart: { fontSize: 18 },
-  memo: { fontFamily: FONT_HEADING, color: '#fff', fontSize: 18, fontWeight: '700', flex: 1 },
-  trash: { fontSize: 17, opacity: 0.7 },
-  hint: { fontFamily: FONT_HEADING, color: '#777', fontSize: 12 },
-
-  // 링크 추가 모달 (다크 테마)
-  modalOverlay: { flex: 1, justifyContent: 'flex-end' },
-  modalBox: {
-    backgroundColor: '#18181b',
-    borderTopLeftRadius: 24, borderTopRightRadius: 24,
-    padding: 24, gap: 12,
-  },
-  modalTitle: { fontFamily: FONT_HEADING, fontSize: 18, fontWeight: '700', color: PINK, marginBottom: 4 },
-  modalInput: {
-    fontFamily: FONT_HEADING, fontSize: 15, color: '#fff',
-    backgroundColor: '#26262a', borderRadius: 14,
-    paddingHorizontal: 16, paddingVertical: 14,
-  },
-  modalBtns: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 20, marginTop: 4 },
-  modalCancel: { fontFamily: FONT_HEADING, fontSize: 15, color: '#999' },
-  modalConfirm: { backgroundColor: '#fff', borderRadius: 20, paddingHorizontal: 22, paddingVertical: 10 },
-  modalConfirmText: { fontFamily: FONT_HEADING, fontSize: 15, fontWeight: '700', color: '#111' },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 20 },
+  metaText: { flex: 1 },
+  subtitle: { fontFamily: FONTS.medium, color: 'rgba(255,255,255,0.75)', fontSize: 14, marginTop: 2 },
+  memo: { fontFamily: FONTS.semi, color: '#fff', fontSize: 18 },
+  hint: { fontFamily: FONTS.semi, color: '#777', fontSize: 12 },
 })

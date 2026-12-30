@@ -1,176 +1,178 @@
-import React from 'react'
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native'
+import React, { useState } from 'react'
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import * as ImagePicker from 'expo-image-picker'
 import { Image } from 'expo-image'
 import { useRouter } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
 import DefaultAvatar from '../../src/components/DefaultAvatar'
+import { AnniversarySheet, NicknameSheet } from '../../src/components/ProfileSheets'
 import { useAuthStore, useCoupleStore, useThemeStore } from '../../src/store'
+import { userApi } from '../../src/lib/api'
+import { daysTogether } from '../../src/lib/anniversary'
+import { coupleNames } from '../../src/lib/calendarTab'
 import { getUserName } from '../../src/lib/userName'
-import { FONT_HEADING, THEMES } from '../../src/theme'
+import { COLORS, FONTS, THEMES } from '../../src/theme'
 import type { ThemeKey } from '../../src/theme'
+import type { User } from '../../src/types'
 
+const AVATAR = 72
+
+function Face({ person, busy }: { person: User | null; busy?: boolean }) {
+  return (
+    <View style={styles.avatar}>
+      {person?.avatar_url
+        ? <Image source={{ uri: person.avatar_url }} style={styles.avatarImg} contentFit="cover" cachePolicy="memory-disk" />
+        : <DefaultAvatar userId={person?.id} size={AVATAR} />}
+      {busy && <View style={styles.avatarBusy}><ActivityIndicator color="#fff" /></View>}
+    </View>
+  )
+}
+
+// 프로필: 바꾸고 싶은 것(내 사진·상대 별칭·사귄 날·테마)을 바로 누르면 바뀐다
 export default function ProfileScreen() {
   const router = useRouter()
-  const { user } = useAuthStore()
+  const insets = useSafeAreaInsets()
+  const { user, setUser } = useAuthStore()
   const { couple, partner } = useCoupleStore()
   const { themeKey, setTheme } = useThemeStore()
-  const insets = useSafeAreaInsets()
-  const theme = THEMES[themeKey]
-  const { color: primary, soft, bg } = theme
+  const { deep, bg } = THEMES[themeKey]
+  const [sheet, setSheet] = useState<'nickname' | 'anniversary' | null>(null)
+  const [uploading, setUploading] = useState(false)
 
-  const daysTogether = couple?.anniversary
-    ? Math.floor((new Date().getTime() - new Date(couple.anniversary).getTime()) / (1000 * 60 * 60 * 24)) + 1
-    : null
-
+  const names = coupleNames(couple, user, partner)
   const isUser1 = couple?.user1_id === user?.id
-  const myNickname = couple ? (isUser1 ? couple.nickname_for_user1 : couple.nickname_for_user2) : null
-  const partnerNickname = couple ? (isUser1 ? couple.nickname_for_user2 : couple.nickname_for_user1) : null
+  const partnerNickname = (isUser1 ? couple?.nickname_for_user2 : couple?.nickname_for_user1) ?? null
+  const days = daysTogether(couple?.anniversary)
 
-  const myName = myNickname ?? getUserName(user) ?? '나'
-  const partnerName = partnerNickname ?? getUserName(partner) ?? '상대방'
+  const changePhoto = async () => {
+    if (!user || uploading) return
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync()
+    if (status !== 'granted') {
+      Alert.alert('권한 필요', '사진 접근 권한이 필요해요.')
+      return
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.8 })
+    if (result.canceled || !result.assets[0]) return
+    setUploading(true)
+    try {
+      const url = await userApi.uploadAvatar(user.id, result.assets[0].uri)
+      setUser(await userApi.updateProfile(user.id, { avatar_url: url }))
+    } catch (e: any) {
+      Alert.alert('사진을 바꾸지 못했어요', e.message)
+    } finally {
+      setUploading(false)
+    }
+  }
 
   return (
-    <ScrollView
-      style={[styles.scroll, { backgroundColor: bg }]}
-      contentContainerStyle={[styles.container, { paddingTop: insets.top + 16 }]}
-    >
-      {/* 커플 카드 */}
-      {couple && (
-        <View style={[styles.coupleCard, { backgroundColor: soft, borderColor: primary + '30' }]}>
-          <View style={styles.avatarRow}>
-            <View style={styles.avatarCol}>
-              <View style={[styles.avatar, { borderColor: primary, backgroundColor: primary + '18' }]}>
-                {user?.avatar_url
-                  ? <Image source={{ uri: user.avatar_url }} style={styles.avatarImg} contentFit="cover" cachePolicy="memory-disk" />
-                  : <DefaultAvatar userId={user?.id} size={64} />}
-              </View>
-              <Text style={styles.personName} numberOfLines={1}>{myName}</Text>
-            </View>
-            <View style={styles.heartWrap}>
-              <Ionicons name="heart" size={26} color={primary} style={styles.heartIcon} />
-            </View>
-            <View style={styles.avatarCol}>
-              <View style={[styles.avatar, { borderColor: primary, backgroundColor: primary + '18' }]}>
-                {partner?.avatar_url
-                  ? <Image source={{ uri: partner.avatar_url }} style={styles.avatarImg} contentFit="cover" cachePolicy="memory-disk" />
-                  : <DefaultAvatar userId={partner?.id} size={64} />}
-              </View>
-              <Text style={styles.personName} numberOfLines={1}>{partnerName}</Text>
-            </View>
+    <View style={[styles.flex1, { backgroundColor: bg }]}>
+      <ScrollView contentContainerStyle={styles.content} alwaysBounceVertical={false}>
+        <View style={[styles.hero, { paddingTop: insets.top }]}>
+          <View style={styles.art}>
+            <Image source={require('../../src/assets/app-icon.png')} style={styles.artImg} contentFit="contain" />
           </View>
-          {couple.couple_name && (
-            <Text style={styles.coupleName}>{couple.couple_name}</Text>
-          )}
-          {daysTogether !== null && (
-            <Text style={styles.daysText}>
-              함께한 지 <Text style={[styles.daysNum, { color: primary }]}>{daysTogether}</Text>일째 💌
-            </Text>
-          )}
-        </View>
-      )}
+          <View style={styles.people}>
+            <TouchableOpacity style={styles.person} onPress={changePhoto} activeOpacity={0.8} accessibilityLabel="내 사진 바꾸기">
+              <Face person={user} busy={uploading} />
+              <View style={styles.camera}><Ionicons name="camera" size={14} color={COLORS.ink} /></View>
+              <Text style={styles.name} numberOfLines={1}>{names.me}</Text>
+            </TouchableOpacity>
 
-      {/* 테마 */}
-      <View style={styles.section}>
-        <Text style={styles.sectionLabel}>테마</Text>
-        <View style={styles.themeRow}>
-          {(Object.keys(THEMES) as ThemeKey[]).map(key => {
-            const t = THEMES[key]
-            const active = themeKey === key
-            return (
-              <TouchableOpacity
-                key={key}
-                style={[styles.themeChip, active && { borderColor: t.color, backgroundColor: t.soft }]}
-                onPress={() => setTheme(key)}
-              >
-                <View style={[styles.themeCircle, { backgroundColor: t.color }]} />
-                <Text style={[styles.themeLabel, active && { color: t.deep, fontWeight: '700' }]}>{t.label}</Text>
+            {couple && (
+              <TouchableOpacity style={styles.days} onPress={() => setSheet('anniversary')} accessibilityLabel="사귄 날 바꾸기">
+                {days !== null && <Text style={[styles.daysNum, { color: deep }]} numberOfLines={1} adjustsFontSizeToFit>{days}일</Text>}
+                <View style={styles.since}>
+                  <Text style={styles.sinceText}>
+                    {couple.anniversary ? couple.anniversary.split('-').map(Number).join('. ') : '사귄 날 정하기'}
+                  </Text>
+                  <Ionicons name="chevron-down" size={13} color={COLORS.sub} />
+                </View>
               </TouchableOpacity>
-            )
-          })}
+            )}
+
+            {couple && (
+              <TouchableOpacity style={styles.person} onPress={() => setSheet('nickname')} activeOpacity={0.8} accessibilityLabel={`${names.partner}, 별칭 바꾸기`}>
+                <Face person={partner} />
+                <Text style={styles.name} numberOfLines={1}>{names.partner}</Text>
+              </TouchableOpacity>
+            )}
+          </View>
         </View>
-      </View>
 
-      {/* 내 정보 */}
-      <TouchableOpacity style={styles.menuBtn} onPress={() => router.push('/profile-edit' as any)}>
-        <Text style={styles.menuBtnText}>내 정보</Text>
-        <Text style={styles.menuChevron}>›</Text>
-      </TouchableOpacity>
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>테마 색</Text>
+          <View style={styles.themes}>
+            {(Object.keys(THEMES) as ThemeKey[]).map(key => {
+              const t = THEMES[key]
+              const on = themeKey === key
+              return (
+                <TouchableOpacity
+                  key={key}
+                  style={[styles.ring, on && { borderColor: t.deep }]}
+                  onPress={() => setTheme(key)}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: on }}
+                  accessibilityLabel={t.label}
+                >
+                  <View style={[styles.swatch, { backgroundColor: t.color }]}>
+                    {on && <Ionicons name="checkmark" size={19} color="#fff" />}
+                  </View>
+                </TouchableOpacity>
+              )
+            })}
+          </View>
+        </View>
 
-      {/* 로그인 연결 관리 (Apple·카카오·네이버·구글) */}
-      <TouchableOpacity style={styles.menuBtn} onPress={() => router.push('/login-methods' as any)}>
-        <Text style={styles.menuBtnText}>로그인 연결 관리</Text>
-        <Text style={styles.menuChevron}>›</Text>
-      </TouchableOpacity>
+        <View style={styles.section}>
+          {([['설정', '/settings'], ['개인정보처리방침', '/privacy']] as const).map(([label, path]) => (
+            <TouchableOpacity key={path} style={styles.row} onPress={() => router.push(path as any)}>
+              <Text style={styles.rowText}>{label}</Text>
+              <Ionicons name="chevron-forward" size={18} color={COLORS.faint} />
+            </TouchableOpacity>
+          ))}
+        </View>
+      </ScrollView>
 
-      {/* 커플 설정 (커플 연동됐을 때만) */}
-      {couple && (
-        <TouchableOpacity style={styles.menuBtn} onPress={() => router.push('/couple-settings' as any)}>
-          <Text style={styles.menuBtnText}>커플 설정</Text>
-          <Text style={styles.menuChevron}>›</Text>
-        </TouchableOpacity>
-      )}
-
-      {/* 개인정보처리방침 */}
-      <TouchableOpacity style={styles.menuBtn} onPress={() => router.push('/privacy' as any)}>
-        <Text style={styles.menuBtnText}>개인정보처리방침</Text>
-        <Text style={styles.menuChevron}>›</Text>
-      </TouchableOpacity>
-
-    </ScrollView>
+      <NicknameSheet
+        visible={sheet === 'nickname'}
+        value={partnerNickname}
+        fallback={getUserName(partner) ?? '상대방'}
+        onClose={() => setSheet(null)}
+      />
+      <AnniversarySheet visible={sheet === 'anniversary'} onClose={() => setSheet(null)} />
+    </View>
   )
 }
 
 const styles = StyleSheet.create({
-  scroll: { flex: 1 },
-  container: { padding: 16, gap: 14, paddingBottom: 48 },
+  flex1: { flex: 1 },
+  content: { paddingBottom: 32 },
+  // 앱 아이콘 그림의 바탕색과 같아서 그림이 배경에 자연스럽게 이어진다
+  hero: { backgroundColor: '#FCF3EE', borderBottomLeftRadius: 34, borderBottomRightRadius: 34, paddingBottom: 22 },
+  art: { height: 170, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  artImg: { width: 285, height: 285 },
+  people: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 30, paddingTop: 6 },
+  person: { width: 92, alignItems: 'center' },
+  avatar: { width: AVATAR, height: AVATAR, borderRadius: AVATAR / 2, overflow: 'hidden', backgroundColor: '#fff' },
+  avatarImg: { width: AVATAR, height: AVATAR },
+  avatarBusy: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.35)' },
+  camera: {
+    position: 'absolute', top: 48, right: 6, width: 26, height: 26, borderRadius: 13, backgroundColor: '#fff',
+    alignItems: 'center', justifyContent: 'center',
+    shadowColor: COLORS.ink, shadowOpacity: 0.15, shadowRadius: 4, shadowOffset: { width: 0, height: 2 }, elevation: 3,
+  },
+  name: { fontFamily: FONTS.bold, fontSize: 16, color: COLORS.ink, marginTop: 8 },
+  days: { flex: 1, alignItems: 'center', paddingTop: 10 },
+  daysNum: { fontFamily: FONTS.extra, fontSize: 33, letterSpacing: -1 },
+  since: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 2 },
+  sinceText: { fontFamily: FONTS.medium, fontSize: 14, color: COLORS.body },
 
-  // 커플 카드
-  coupleCard: {
-    borderRadius: 22, padding: 26, alignItems: 'center', gap: 10,
-    borderWidth: 1,
-    shadowColor: '#3D2C3B', shadowOpacity: 0.06, shadowRadius: 12, shadowOffset: { width: 0, height: 4 },
-    elevation: 3,
-  },
-  avatarRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 16 },
-  avatarCol: { alignItems: 'center', gap: 6, maxWidth: 88 },
-  avatar: {
-    width: 64, height: 64, borderRadius: 32,
-    borderWidth: 2.5, alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
-  },
-  avatarImg: { width: 64, height: 64, borderRadius: 32 },
-  personName: { fontFamily: FONT_HEADING, fontSize: 14, color: '#5B4A54', maxWidth: 88 },
-  heartWrap: { height: 64, justifyContent: 'center' },
-  heartIcon: {
-    textShadowColor: 'rgba(0,0,0,0.15)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3,
-  },
-  coupleName: { fontFamily: FONT_HEADING, fontSize: 22, color: '#3D2C3B' },
-  daysText: { fontFamily: FONT_HEADING, fontSize: 15, color: '#8A7A84' },
-  daysNum: { fontFamily: FONT_HEADING, fontWeight: '800', fontSize: 17 },
-
-  // 섹션 공통
-  section: {
-    backgroundColor: '#fff', borderRadius: 18, padding: 18, gap: 10,
-    shadowColor: '#3D2C3B', shadowOpacity: 0.04, shadowRadius: 8, elevation: 2,
-  },
-  sectionLabel: { fontFamily: FONT_HEADING, fontSize: 14, fontWeight: '700', color: '#B6A8A2', textTransform: 'uppercase', letterSpacing: 0.8 },
-
-  // 테마
-  themeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  themeChip: {
-    flexDirection: 'row', alignItems: 'center', gap: 7,
-    paddingHorizontal: 13, paddingVertical: 8, borderRadius: 20,
-    borderWidth: 1.5, borderColor: '#F1E7E2', backgroundColor: '#FAFAFA',
-  },
-  themeCircle: { width: 14, height: 14, borderRadius: 7 },
-  themeLabel: { fontFamily: FONT_HEADING, fontSize: 15, color: '#5B4A54' },
-
-  // 내 정보 버튼
-  menuBtn: {
-    backgroundColor: '#fff', borderRadius: 16, padding: 18,
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    shadowColor: '#3D2C3B', shadowOpacity: 0.04, shadowRadius: 8, elevation: 2,
-  },
-  menuBtnText: { fontFamily: FONT_HEADING, fontSize: 15, fontWeight: '600', color: '#3D2C3B' },
-  menuChevron: { fontFamily: FONT_HEADING, fontSize: 22, color: '#C9BDB8' },
+  section: { paddingHorizontal: 22, paddingTop: 24 },
+  sectionTitle: { fontFamily: FONTS.bold, fontSize: 15, color: COLORS.ink, marginBottom: 10 },
+  themes: { flexDirection: 'row', justifyContent: 'space-between', marginHorizontal: -5 },
+  ring: { width: 48, height: 48, borderRadius: 24, borderWidth: 2, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
+  swatch: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
+  row: { height: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: COLORS.line },
+  rowText: { fontFamily: FONTS.medium, fontSize: 17, color: COLORS.ink },
 })

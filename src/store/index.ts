@@ -7,7 +7,7 @@ import type { User, Couple, Character, MenuSettings } from '../types'
 import { authApi, coupleApi, characterApi } from '../lib/api'
 import { supabase } from '../lib/supabase'
 import { syncWidgetData } from '../lib/widgetSync'
-import type { ThemeKey } from '../theme'
+import type { CalendarTab, ThemeKey } from '../theme'
 
 // ============================================================
 // AUTH STORE
@@ -171,6 +171,14 @@ export const useCoupleStore = create<CoupleState>((set, get) => ({
 export const useViewedDateStore = create<{ viewedDate: string | null; setViewedDate: (date: string) => void }>((set) => ({
   viewedDate: null,
   setViewedDate: (viewedDate) => set({ viewedDate }),
+}))
+
+// ============================================================
+// 지금 보고 있는 캘린더 (나 / 상대 / 우리). 날짜별 일정 화면도 같은 캘린더만 보여준다. 저장 안 함
+// ============================================================
+export const useCalendarTabStore = create<{ tab: CalendarTab; setTab: (tab: CalendarTab) => void }>((set) => ({
+  tab: 'us',
+  setTab: (tab) => set({ tab }),
 }))
 
 // ============================================================

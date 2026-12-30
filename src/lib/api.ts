@@ -241,7 +241,9 @@ export const calendarApi = {
       .eq('is_recurring', true)
 
     // 같은 월·다른 연도인 것만 현재 연도로 remapping해서 머지
-    const existingDates = new Set((data ?? []).map(e => e.event_date))
+    // (같은 날 상대의 개인 일정이 있다고 우리 기념일이 가려지지 않게 캘린더별로 비교)
+    const dayKey = (date: string, ownerId?: string | null) => `${date}|${ownerId ?? ''}`
+    const existingDates = new Set((data ?? []).map(e => dayKey(e.event_date, e.owner_id)))
     const virtualEvents = (recurring ?? [])
       .filter(e => {
         const parts = e.event_date.split('-')
@@ -251,7 +253,7 @@ export const calendarApi = {
         const remapped = `${year}${e.event_date.slice(4)}`
         const d = new Date(remapped)
         if (isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== remapped) return null
-        if (existingDates.has(remapped)) return null
+        if (existingDates.has(dayKey(remapped, e.owner_id))) return null
         return { ...e, event_date: remapped }
       })
       .filter((e): e is CalendarEvent => e !== null)
@@ -290,16 +292,57 @@ export const calendarApi = {
     return sortEventMedia(data)
   },
 
-  // 지역이 설정된 모든 일정 조회 (지도용)
+  // 오늘부터의 일정 (가까운 순). 매년 반복 기념일은 다음에 돌아오는 날짜로 바꿔서 넣는다
+  getUpcoming: async (coupleId: string, today: string): Promise<CalendarEvent[]> => {
+    const query = () => supabase.from('calendar_events').select('*').eq('couple_id', coupleId)
+    const [coming, recurring] = await Promise.all([
+      query().gte('event_date', today).order('event_date', { ascending: true }).limit(100),
+      query().eq('is_recurring', true).lt('event_date', today),
+    ])
+    if (coming.error) throw coming.error
+    if (recurring.error) throw recurring.error
+    const thisYear = Number(today.slice(0, 4))
+    const isRealDate = (date: string) => {
+      const [y, m, d] = date.split('-').map(Number)
+      return new Date(y, m - 1, d).getDate() === d // 2월 29일은 없는 해가 있다
+    }
+    const next = (recurring.data as CalendarEvent[]).flatMap(e => {
+      for (let year = thisYear; year <= thisYear + 8; year++) {
+        const date = `${year}${e.event_date.slice(4)}`
+        if (date >= today && isRealDate(date)) return [{ ...e, event_date: date }]
+      }
+      return []
+    })
+    return [...(coming.data as CalendarEvent[]), ...next].sort((a, b) => a.event_date.localeCompare(b.event_date))
+  },
+
+  // 지역이 설정된 모든 일정 조회 (지도용, 최근 날짜 순)
   getAllWithRegion: async (coupleId: string): Promise<CalendarEvent[]> => {
     const { data, error } = await supabase
       .from('calendar_events')
-      .select('*')
+      .select('*, media:event_media(*)')
       .eq('couple_id', coupleId)
       .not('region_code', 'is', null)
       .order('event_date', { ascending: false })
     if (error) throw error
-    return data
+    return (data as CalendarEvent[]).map(sortEventMedia)
+  },
+
+  // 버킷리스트별 사진 한 장 (완료한 일 목록에서 사용). 최근 일정의 대표 사진
+  getIdeaPhotos: async (coupleId: string): Promise<Record<string, string>> => {
+    const { data, error } = await supabase
+      .from('calendar_events')
+      .select('*, media:event_media(*)')
+      .eq('couple_id', coupleId)
+      .not('date_idea_id', 'is', null)
+      .order('event_date', { ascending: false })
+    if (error) throw error
+    const photos: Record<string, string> = {}
+    for (const event of (data as CalendarEvent[]).map(sortEventMedia)) {
+      const image = event.media?.find(m => m.media_type === 'image')
+      if (event.date_idea_id && image) photos[event.date_idea_id] ??= image.thumbnail_url ?? image.url
+    }
+    return photos
   },
 
   // 특정 버킷리스트에 연결된 일정 목록
@@ -320,7 +363,13 @@ export const calendarApi = {
       .insert(event)
       .select()
       .single()
-    if (error) throw error
+    if (error) {
+      // 012 마이그레이션을 실행하기 전에는 개인 일정을 저장할 곳이 없다
+      if (event.owner_id && /owner_id/.test(error.message)) {
+        throw new Error('개인 캘린더를 쓰려면 Supabase에서 012_calendar_owner.sql을 먼저 실행해주세요.')
+      }
+      throw error
+    }
     return data
   },
 
@@ -441,6 +490,10 @@ export const dateApi = {
     if (error) throw error
     return data
   },
+
+  // 완료 취소: 원래 상태로 되돌린다
+  uncomplete: async (ideaId: string, status: DateIdea['status'] = 'wishlist') =>
+    dateApi.update(ideaId, { status: status === 'completed' ? 'wishlist' : status, completed_at: null }),
 
   delete: async (ideaId: string) => {
     const { error } = await supabase.from('date_ideas').delete().eq('id', ideaId)

@@ -18,7 +18,7 @@ import { supabase } from './supabase'
 //   (사용자 정보는 supabase/functions/naver-userinfo가 표준 형식으로 바꿔서 전달)
 //
 // 통합 로그인: Supabase는 이메일이 같으면 자동으로 같은 계정으로 합치고,
-// 이메일이 다르면 로그인한 상태에서 linkSocial()로 직접 연결해야 한다 (로그인 연결 관리 화면).
+// 이메일이 다르면 로그인한 상태에서 linkSocial()로 직접 연결해야 한다 (프로필 → 설정 → 로그인 방법).
 // ============================================================
 
 WebBrowser.maybeCompleteAuthSession()

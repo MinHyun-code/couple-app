@@ -215,8 +215,9 @@ export function PhotoViewer({ images, index, onClose }: {
 
 // 일정 한 개의 조회 화면 내용 (제목·메모·태그·사진·수정/삭제 메뉴)
 // 일정 상세(app/event/[id].tsx)와 날짜별 일정(app/day/[date].tsx)이 같이 쓴다
-export default function EventDetail({ event, onEdit, onDeleted }: {
+export default function EventDetail({ event, readOnly, onEdit, onDeleted }: {
   event: CalendarEvent
+  readOnly?: boolean // 상대의 개인 일정: 보기만 가능
   onEdit: () => void
   onDeleted: () => void
 }) {
@@ -265,9 +266,11 @@ export default function EventDetail({ event, onEdit, onDeleted }: {
             </View>
           )}
           <Text style={styles.title}>{event.title}</Text>
-          <TouchableOpacity ref={moreBtnRef} onPress={openMenu} hitSlop={10} style={styles.moreBtn}>
-            <Ionicons name="ellipsis-horizontal" size={20} color="#999" />
-          </TouchableOpacity>
+          {!readOnly && (
+            <TouchableOpacity ref={moreBtnRef} onPress={openMenu} hitSlop={10} style={styles.moreBtn}>
+              <Ionicons name="ellipsis-horizontal" size={20} color="#999" />
+            </TouchableOpacity>
+          )}
         </View>
         {event.description ? <Text style={styles.desc}>{event.description}</Text> : null}
       </View>

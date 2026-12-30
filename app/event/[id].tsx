@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import {
-  View, Text, TouchableOpacity, Pressable, StyleSheet, TextInput,
-  Alert, ActivityIndicator, ScrollView, FlatList,
-  Platform, StatusBar, Dimensions, Modal, Keyboard
+  View, Text, TouchableOpacity, StyleSheet, TextInput,
+  Alert, ActivityIndicator, ScrollView,
+  Platform, Dimensions, Keyboard
 } from 'react-native'
 import Animated, { useAnimatedKeyboard, useAnimatedStyle } from 'react-native-reanimated'
 import { Image } from 'expo-image'
@@ -18,307 +18,25 @@ import { format } from 'date-fns'
 import { ko } from 'date-fns/locale'
 import { calendarApi, mediaApi, dateApi } from '../../src/lib/api'
 import { sendPushNotification } from '../../src/lib/notifications'
-import { useAuthStore, useCoupleStore, useThemeStore, useFavoriteRegionsStore } from '../../src/store'
+import { useAuthStore, useCoupleStore, useThemeStore } from '../../src/store'
 import { FONT_HEADING, THEMES } from '../../src/theme'
 import type { CalendarEvent, EventCategory, EventMedia, DateIdea } from '../../src/types'
-import { PROVINCES, getRegionsByProvince, getRegionByCode, REGIONS } from '../../src/data/regions'
-import type { Region } from '../../src/data/regions'
+import { getRegionByCode } from '../../src/data/regions'
+import { DatePickerModal, IdeaPickerModal, RegionPickerModal } from '../../src/components/EventPickers'
 
 const { width: SCREEN_W } = Dimensions.get('window')
-const TOP_PAD = Platform.OS === 'ios' ? 56 : (StatusBar.currentHeight ?? 0) + 12
-
-const WEEKDAYS_SHORT = ['일', '월', '화', '수', '목', '금', '토']
-
-function buildMonthDays(year: number, month: number) {
-  const first = new Date(year, month - 1, 1).getDay()
-  const total = new Date(year, month, 0).getDate()
-  const days: { day: number; dateStr: string; empty: boolean }[] = []
-  for (let i = 0; i < first; i++) days.push({ day: 0, dateStr: '', empty: true })
-  for (let d = 1; d <= total; d++) {
-    const mm = String(month).padStart(2, '0')
-    const dd = String(d).padStart(2, '0')
-    days.push({ day: d, dateStr: `${year}-${mm}-${dd}`, empty: false })
-  }
-  while (days.length % 7 !== 0) days.push({ day: 0, dateStr: '', empty: true })
-  return days
-}
-
-function DatePickerModal({ visible, value, primary, onClose, onSelect }: {
-  visible: boolean; value: string; primary: string; onClose: () => void; onSelect: (d: string) => void
-}) {
-  const [year, setYear] = useState(() => parseInt(value.slice(0, 4)))
-  const [month, setMonth] = useState(() => parseInt(value.slice(5, 7)))
-  useEffect(() => {
-    if (visible) {
-      setYear(parseInt(value.slice(0, 4)))
-      setMonth(parseInt(value.slice(5, 7)))
-    }
-  }, [visible, value])
-
-  const days = buildMonthDays(year, month)
-  const numWeeks = Math.ceil(days.length / 7)
-
-  const prevMonth = () => {
-    if (month === 1) { setYear(y => y - 1); setMonth(12) }
-    else setMonth(m => m - 1)
-  }
-  const nextMonth = () => {
-    if (month === 12) { setYear(y => y + 1); setMonth(1) }
-    else setMonth(m => m + 1)
-  }
-
-  return (
-    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
-      <Pressable style={dpStyles.overlay} onPress={onClose}>
-        <Pressable style={dpStyles.sheet} onPress={e => e.stopPropagation()}>
-          <View style={dpStyles.header}>
-            <TouchableOpacity style={dpStyles.navBtn} onPress={prevMonth}>
-              <Text style={[dpStyles.navArrow, { color: primary }]}>‹</Text>
-            </TouchableOpacity>
-            <Text style={dpStyles.monthLabel}>{year}년 {month}월</Text>
-            <TouchableOpacity style={dpStyles.navBtn} onPress={nextMonth}>
-              <Text style={[dpStyles.navArrow, { color: primary }]}>›</Text>
-            </TouchableOpacity>
-          </View>
-          <View style={dpStyles.weekRow}>
-            {WEEKDAYS_SHORT.map((d, i) => (
-              <Text key={d} style={[dpStyles.weekday, i === 0 && { color: '#FF6B6B' }, i === 6 && { color: '#74B9FF' }]}>{d}</Text>
-            ))}
-          </View>
-          {Array.from({ length: numWeeks }, (_, wi) => (
-            <View key={wi} style={dpStyles.weekRow}>
-              {days.slice(wi * 7, wi * 7 + 7).map((day, di) => (
-                <TouchableOpacity
-                  key={di}
-                  style={dpStyles.dayCell}
-                  onPress={() => !day.empty && onSelect(day.dateStr)}
-                  disabled={day.empty}
-                >
-                  {!day.empty && (
-                    <View style={[dpStyles.dayCircle, day.dateStr === value && { backgroundColor: primary }]}>
-                      <Text style={[dpStyles.dayNum,
-                        di === 0 && { color: '#FF6B6B' }, di === 6 && { color: '#74B9FF' },
-                        day.dateStr === value && { color: '#fff' },
-                      ]}>{day.day}</Text>
-                    </View>
-                  )}
-                </TouchableOpacity>
-              ))}
-            </View>
-          ))}
-        </Pressable>
-      </Pressable>
-    </Modal>
-  )
-}
-
-const dpStyles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center' },
-  sheet: { backgroundColor: '#fff', borderRadius: 20, paddingVertical: 16, paddingHorizontal: 12, width: SCREEN_W - 48 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
-  navBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
-  navArrow: { fontFamily: FONT_HEADING, fontSize: 26 },
-  monthLabel: { fontFamily: FONT_HEADING, fontSize: 16, fontWeight: '700', color: '#111' },
-  weekRow: { flexDirection: 'row' },
-  weekday: { flex: 1, textAlign: 'center', fontFamily: FONT_HEADING, fontSize: 15, fontWeight: '700', color: '#bbb', paddingBottom: 6 },
-  dayCell: { flex: 1, alignItems: 'center', paddingVertical: 3 },
-  dayCircle: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
-  dayNum: { fontFamily: FONT_HEADING, fontSize: 14, color: '#222' },
-})
-
-function RegionRow({ label, selected, primary, favorite, onPress, onToggleFavorite }: {
-  label: string; selected: boolean; primary: string; favorite: boolean
-  onPress: () => void; onToggleFavorite: () => void
-}) {
-  return (
-    <TouchableOpacity style={[rpStyles.row, selected && { backgroundColor: primary + '18' }]} onPress={onPress}>
-      <Text style={[rpStyles.rowText, selected && { color: primary, fontWeight: '700' }]} numberOfLines={1}>{label}</Text>
-      <View style={rpStyles.rowRight}>
-        {selected && <Text style={[rpStyles.check, { color: primary }]}>✓</Text>}
-        <TouchableOpacity hitSlop={10} onPress={onToggleFavorite} style={rpStyles.starBtn}>
-          <Ionicons name={favorite ? 'star' : 'star-outline'} size={19} color={favorite ? '#FFC94D' : '#ccc'} />
-        </TouchableOpacity>
-      </View>
-    </TouchableOpacity>
-  )
-}
-
-function RegionPickerModal({ visible, value, primary, onClose, onSelect }: {
-  visible: boolean; value: string | null; primary: string
-  onClose: () => void; onSelect: (code: string | null) => void
-}) {
-  const [step, setStep] = useState<'province' | 'city'>('province')
-  const [province, setProvince] = useState<string | null>(null)
-  const [search, setSearch] = useState('')
-  const favoriteCodes = useFavoriteRegionsStore(s => s.codes)
-  const toggleFavorite = useFavoriteRegionsStore(s => s.toggleFavorite)
-
-  useEffect(() => {
-    if (!visible) return
-    setSearch('')
-    const current = getRegionByCode(value)
-    if (current) {
-      setProvince(current.province)
-      setStep('city')
-    } else {
-      setProvince(null)
-      setStep('province')
-    }
-  }, [visible, value])
-
-  const cities = province ? getRegionsByProvince(province) : []
-  const searchTrimmed = search.trim()
-  const searchResults = searchTrimmed
-    ? REGIONS.filter(r => r.name.includes(searchTrimmed) || r.fullName.includes(searchTrimmed))
-    : []
-  const favoriteRegions = favoriteCodes
-    .map(code => getRegionByCode(code))
-    .filter((r): r is Region => !!r)
-
-  return (
-    <Modal visible={visible} animationType="slide" statusBarTranslucent onRequestClose={onClose}>
-      <View style={[rpStyles.wrap, { paddingTop: TOP_PAD }]}>
-        <View style={rpStyles.header}>
-          {step === 'city' && !searchTrimmed ? (
-            <TouchableOpacity onPress={() => setStep('province')} style={rpStyles.headerBtn}>
-              <Text style={rpStyles.headerBtnText}>‹ 뒤로</Text>
-            </TouchableOpacity>
-          ) : (
-            <TouchableOpacity onPress={onClose} style={rpStyles.headerBtn}>
-              <Text style={rpStyles.headerBtnText}>취소</Text>
-            </TouchableOpacity>
-          )}
-          <Text style={rpStyles.title}>{step === 'province' ? '시/도 선택' : province}</Text>
-          <TouchableOpacity onPress={() => onSelect(null)} style={rpStyles.headerBtn}>
-            <Text style={[rpStyles.headerBtnText, { textAlign: 'right' }]}>선택 안함</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={rpStyles.searchWrap}>
-          <TextInput
-            style={rpStyles.searchInput}
-            value={search}
-            onChangeText={setSearch}
-            placeholder="지역 검색 (예: 강남구)"
-            placeholderTextColor="#bbb"
-            returnKeyType="search"
-            clearButtonMode="while-editing"
-          />
-        </View>
-
-        {searchTrimmed ? (
-          <FlatList
-            data={searchResults}
-            keyExtractor={r => r.code}
-            contentContainerStyle={rpStyles.list}
-            keyboardShouldPersistTaps="handled"
-            ListEmptyComponent={<Text style={rpStyles.emptyText}>검색 결과가 없어요</Text>}
-            renderItem={({ item }) => (
-              <RegionRow
-                label={item.fullName}
-                selected={item.code === value}
-                primary={primary}
-                favorite={favoriteCodes.includes(item.code)}
-                onPress={() => onSelect(item.code)}
-                onToggleFavorite={() => toggleFavorite(item.code)}
-              />
-            )}
-          />
-        ) : step === 'province' ? (
-          <FlatList
-            data={PROVINCES}
-            keyExtractor={p => p}
-            contentContainerStyle={rpStyles.list}
-            keyboardShouldPersistTaps="handled"
-            ListHeaderComponent={favoriteRegions.length > 0 ? (
-              <View style={rpStyles.favSection}>
-                <Text style={rpStyles.sectionLabel}>즐겨찾기</Text>
-                {favoriteRegions.map(item => (
-                  <RegionRow
-                    key={item.code}
-                    label={item.fullName}
-                    selected={item.code === value}
-                    primary={primary}
-                    favorite
-                    onPress={() => onSelect(item.code)}
-                    onToggleFavorite={() => toggleFavorite(item.code)}
-                  />
-                ))}
-                <Text style={[rpStyles.sectionLabel, { marginTop: 14 }]}>시/도</Text>
-              </View>
-            ) : null}
-            renderItem={({ item }) => (
-              <TouchableOpacity
-                style={rpStyles.row}
-                onPress={() => { setProvince(item); setStep('city') }}
-              >
-                <Text style={rpStyles.rowText}>{item}</Text>
-                <Text style={rpStyles.chevron}>›</Text>
-              </TouchableOpacity>
-            )}
-          />
-        ) : (
-          <FlatList
-            data={cities}
-            keyExtractor={r => r.code}
-            contentContainerStyle={rpStyles.list}
-            keyboardShouldPersistTaps="handled"
-            renderItem={({ item }) => (
-              <RegionRow
-                label={item.name}
-                selected={item.code === value}
-                primary={primary}
-                favorite={favoriteCodes.includes(item.code)}
-                onPress={() => onSelect(item.code)}
-                onToggleFavorite={() => toggleFavorite(item.code)}
-              />
-            )}
-          />
-        )}
-      </View>
-    </Modal>
-  )
-}
-
-const rpStyles = StyleSheet.create({
-  wrap: { flex: 1, backgroundColor: '#fff' },
-  header: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 12, paddingBottom: 14,
-    borderBottomWidth: 1, borderColor: '#f0f0f0',
-  },
-  headerBtn: { minWidth: 64, paddingHorizontal: 4, paddingVertical: 4 },
-  headerBtnText: { fontFamily: FONT_HEADING, fontSize: 15, color: '#888' },
-  title: { fontFamily: FONT_HEADING, fontSize: 16, fontWeight: '700', color: '#222' },
-  searchWrap: { paddingHorizontal: 16, paddingTop: 12 },
-  searchInput: {
-    fontFamily: FONT_HEADING, fontSize: 15, color: '#222',
-    backgroundColor: '#fafafa', borderRadius: 14, paddingHorizontal: 16, paddingVertical: 12,
-  },
-  emptyText: { fontFamily: FONT_HEADING, fontSize: 14, color: '#bbb', textAlign: 'center', marginTop: 24 },
-  list: { padding: 16, gap: 8 },
-  row: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    backgroundColor: '#fafafa', borderRadius: 14, padding: 16,
-  },
-  rowText: { flex: 1, fontFamily: FONT_HEADING, fontSize: 15, color: '#333', marginRight: 8 },
-  rowRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  chevron: { fontFamily: FONT_HEADING, fontSize: 20, color: '#ccc' },
-  check: { fontFamily: FONT_HEADING, fontSize: 16, fontWeight: '700' },
-  starBtn: { padding: 2 },
-  favSection: { gap: 8, marginBottom: 14 },
-  sectionLabel: { fontFamily: FONT_HEADING, fontSize: 13, fontWeight: '700', color: '#bbb', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 2 },
-})
 
 export default function EventDetailScreen() {
   // edit=1: 날짜별 일정 화면에서 바로 수정으로 들어온 경우 (저장하면 그 화면으로 돌아감)
-  const { id, date, category, edit } = useLocalSearchParams<{ id: string; date?: string; category?: string; edit?: string }>()
+  // owner=me: 내 캘린더에서 등록하는 개인 일정
+  const { id, date, category, edit, owner } = useLocalSearchParams<{ id: string; date?: string; category?: string; edit?: string; owner?: string }>()
   const router = useRouter()
   const user = useAuthStore(s => s.user)
   const couple = useCoupleStore(s => s.couple)
   const partner = useCoupleStore(s => s.partner)
   const primary = THEMES[useThemeStore(s => s.themeKey)].color
   const isNew = id === 'new'
+  const isPersonal = isNew && owner === 'me'
   const openedForEdit = edit === '1'
 
   const insets = useSafeAreaInsets()
@@ -334,7 +52,6 @@ export default function EventDetailScreen() {
   const [linkedIdea, setLinkedIdea] = useState<DateIdea | null>(null)
   const [ideaPickerVisible, setIdeaPickerVisible] = useState(false)
   const [allIdeas, setAllIdeas] = useState<DateIdea[]>([])
-  const [ideaSearch, setIdeaSearch] = useState('')
   const [eventDate, setEventDate] = useState(date ?? format(new Date(), 'yyyy-MM-dd'))
   const [datePickerVisible, setDatePickerVisible] = useState(false)
   const [newPhotos, setNewPhotos] = useState<string[]>([])
@@ -421,6 +138,7 @@ export default function EventDetailScreen() {
           icon: form.icon || null,
           date_idea_id: form.category === 'anniversary' ? null : (linkedIdea?.id ?? null),
           region_code: regionCode,
+          ...(isPersonal ? { owner_id: user.id } : {}),
         })
         if (newPhotos.length > 0) {
           setUploading(true)
@@ -431,7 +149,8 @@ export default function EventDetailScreen() {
             setUploading(false)
           }
         }
-        if (partner?.push_token) {
+        // 개인 일정은 상대에게 알리지 않는다
+        if (partner?.push_token && !isPersonal) {
           sendPushNotification(partner.push_token, '새 일정이 등록됐어요 💕', `"${form.title}" 일정이 추가됐어요`, { type: 'event', id: created.id })
         }
         router.back()
@@ -691,7 +410,7 @@ export default function EventDetailScreen() {
 
             {/* ── 하단 툴바 (키보드 바로 위) ── */}
             <View style={styles.toolbar}>
-              {!isAnniversary && (
+              {!isAnniversary && !isPersonal && !event?.owner_id && (
                 <TouchableOpacity style={styles.toolBtn} onPress={() => setIdeaPickerVisible(true)}>
                   <Ionicons name={linkedIdea ? 'heart' : 'heart-outline'} size={20} color={linkedIdea ? primary : '#888'} />
                   <Text style={[styles.toolText, linkedIdea && { color: primary }]}>버킷리스트</Text>
@@ -738,61 +457,26 @@ export default function EventDetailScreen() {
             style={styles.scroll}
             contentContainerStyle={styles.editContent}
           >
-            <EventDetail event={event!} onEdit={() => setEditing(true)} onDeleted={() => router.back()} />
+            <EventDetail
+              event={event!}
+              readOnly={!!event!.owner_id && event!.owner_id !== user?.id}
+              onEdit={() => setEditing(true)}
+              onDeleted={() => router.back()}
+            />
           </ScrollView>
         </>
       )}
 
-      {/* 버킷리스트 피커 */}
-      <Modal visible={ideaPickerVisible} animationType="slide" statusBarTranslucent onRequestClose={() => { setIdeaPickerVisible(false); setIdeaSearch('') }}>
-        <View style={[styles.pickerWrap, { paddingTop: insets.top }]}>
-          <View style={styles.pickerHeader}>
-            <TouchableOpacity onPress={() => { setIdeaPickerVisible(false); setIdeaSearch('') }}>
-              <Text style={styles.pickerCancel}>취소</Text>
-            </TouchableOpacity>
-            <Text style={styles.pickerTitle}>버킷리스트</Text>
-            <View style={{ width: 40 }} />
-          </View>
-          <View style={styles.pickerSearchWrap}>
-            <TextInput
-              style={styles.pickerSearch}
-              placeholder="검색..."
-              placeholderTextColor="#bbb"
-              value={ideaSearch}
-              onChangeText={setIdeaSearch}
-              clearButtonMode="while-editing"
-            />
-          </View>
-          <FlatList
-            data={allIdeas.filter(i => i.title.includes(ideaSearch) || (i.location ?? '').includes(ideaSearch))}
-            keyExtractor={item => item.id}
-            contentContainerStyle={styles.pickerList}
-            keyboardShouldPersistTaps="handled"
-            ListEmptyComponent={<Text style={styles.pickerEmpty}>버킷리스트가 없어요{'\n'}먼저 버킷리스트 탭에서 추가해보세요 💭</Text>}
-            renderItem={({ item }) => (
-              <TouchableOpacity
-                style={styles.pickerItem}
-                onPress={() => {
-                  setLinkedIdea(item)
-                  setForm(f => ({ ...f, title: item.title }))
-                  setIdeaPickerVisible(false)
-                  setIdeaSearch('')
-                }}
-              >
-                <Text style={styles.pickerItemEmoji}>{DATE_CAT_EMOJI[item.category]}</Text>
-                <View style={styles.pickerItemBody}>
-                  <Text style={styles.pickerItemTitle}>{item.title}</Text>
-                  {item.location ? <Text style={styles.pickerItemSub}>📍 {item.location}</Text> : null}
-                </View>
-                {item.status === 'completed'
-                  ? <Text style={styles.pickerDoneBadge}>완료</Text>
-                  : <Text style={styles.pickerChevron}>›</Text>
-                }
-              </TouchableOpacity>
-            )}
-          />
-        </View>
-      </Modal>
+      <IdeaPickerModal
+        visible={ideaPickerVisible}
+        ideas={allIdeas}
+        onClose={() => setIdeaPickerVisible(false)}
+        onSelect={idea => {
+          setLinkedIdea(idea)
+          setForm(f => ({ ...f, title: idea.title }))
+          setIdeaPickerVisible(false)
+        }}
+      />
 
       <DatePickerModal
         visible={datePickerVisible}
@@ -865,21 +549,4 @@ const styles = StyleSheet.create({
   },
   toolBtn: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   toolText: { fontFamily: FONT_HEADING, fontSize: 15, color: '#666' },
-
-  // 피커 모달
-  pickerWrap: { flex: 1, backgroundColor: '#fff' },
-  pickerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 16, borderBottomWidth: 1, borderColor: '#f0f0f0' },
-  pickerSearchWrap: { paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: 1, borderColor: '#f5f5f5' },
-  pickerSearch: { fontFamily: FONT_HEADING, fontSize: 15, backgroundColor: '#f7f7f7', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, color: '#333' },
-  pickerCancel: { fontFamily: FONT_HEADING, fontSize: 16, color: '#888', minWidth: 40 },
-  pickerTitle: { fontFamily: FONT_HEADING, fontSize: 17, fontWeight: '700', color: '#222' },
-  pickerList: { padding: 16, gap: 10 },
-  pickerEmpty: { fontFamily: FONT_HEADING, textAlign: 'center', color: '#bbb', marginTop: 60, fontSize: 14, lineHeight: 22 },
-  pickerItem: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderRadius: 14, padding: 16, gap: 12, borderWidth: 1.5, borderColor: '#f0f0f0' },
-  pickerItemEmoji: { fontSize: 24 },
-  pickerItemBody: { flex: 1 },
-  pickerItemTitle: { fontFamily: FONT_HEADING, fontSize: 15, fontWeight: '600', color: '#333' },
-  pickerItemSub: { fontFamily: FONT_HEADING, fontSize: 15, color: '#888', marginTop: 2 },
-  pickerChevron: { fontFamily: FONT_HEADING, fontSize: 22, color: '#ccc' },
-  pickerDoneBadge: { fontFamily: FONT_HEADING, fontSize: 12, color: '#52c41a', backgroundColor: '#f0fff4', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, overflow: 'hidden' },
 })

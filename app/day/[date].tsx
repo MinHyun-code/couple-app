@@ -8,8 +8,9 @@ import { ko } from 'date-fns/locale'
 import EventDetail, { CONTENT_PAD } from '../../src/components/EventDetail'
 import EventDetailSkeleton from '../../src/components/EventDetailSkeleton'
 import { calendarApi } from '../../src/lib/api'
-import { useCoupleStore, useThemeStore, useViewedDateStore } from '../../src/store'
-import { FONT_HEADING, THEMES } from '../../src/theme'
+import { useAuthStore, useCalendarTabStore, useCoupleStore, useThemeStore, useViewedDateStore } from '../../src/store'
+import { calendarColors, FONT_HEADING } from '../../src/theme'
+import { inCalendarTab } from '../../src/lib/calendarTab'
 import type { CalendarEvent, EventCategory } from '../../src/types'
 
 const NEW_EVENT_TYPES: { cat: EventCategory; label: string }[] = [
@@ -27,6 +28,8 @@ function DayPage({ date, primary }: { date: string; primary: string }) {
   const router = useRouter()
   const insets = useSafeAreaInsets()
   const coupleId = useCoupleStore(s => s.couple?.id)
+  const userId = useAuthStore(s => s.user?.id)
+  const tab = useCalendarTabStore(s => s.tab)
   const [events, setEvents] = useState<CalendarEvent[] | null>(null)
   const [failed, setFailed] = useState(false)
 
@@ -35,12 +38,13 @@ function DayPage({ date, primary }: { date: string; primary: string }) {
     if (!coupleId) return
     setFailed(false)
     try {
-      setEvents(await calendarApi.getByDate(coupleId, date))
+      const all = await calendarApi.getByDate(coupleId, date)
+      setEvents(all.filter(e => inCalendarTab(e, tab, userId)))
     } catch {
       // 앞뒤 날짜도 미리 불러오므로 알림창 대신 페이지 안에 표시 (이미 보이던 일정은 유지)
       setFailed(true)
     }
-  }, [coupleId, date])
+  }, [coupleId, date, tab, userId])
   useFocusEffect(useCallback(() => { load() }, [load]))
 
   if (events === null) {
@@ -67,12 +71,13 @@ function DayPage({ date, primary }: { date: string; primary: string }) {
       ItemSeparatorComponent={() => <View style={styles.divider} />}
       ListEmptyComponent={
         <View style={styles.center}>
-          <Text style={styles.emptyText}>이 날의 추억을 남겨보세요 💌</Text>
+          <Text style={styles.emptyText}>{tab === 'partner' ? '이 날은 일정이 없어요' : '이 날의 추억을 남겨보세요 💌'}</Text>
         </View>
       }
       renderItem={({ item }) => (
         <EventDetail
           event={item}
+          readOnly={tab === 'partner'}
           onEdit={() => router.push(`/event/${item.id}?edit=1` as any)}
           onDeleted={() => setEvents(prev => prev?.filter(e => e.id !== item.id) ?? null)}
         />
@@ -86,7 +91,8 @@ export default function DayScreen() {
   const { date: startDate } = useLocalSearchParams<{ date: string }>()
   const router = useRouter()
   const insets = useSafeAreaInsets()
-  const primary = THEMES[useThemeStore(s => s.themeKey)].color
+  const tab = useCalendarTabStore(s => s.tab)
+  const primary = calendarColors(useThemeStore(s => s.themeKey))[tab].color
   const [index, setIndex] = useState(RANGE)
   const [catPickerVisible, setCatPickerVisible] = useState(false)
 
@@ -102,7 +108,7 @@ export default function DayScreen() {
 
   const goToCreate = (cat: EventCategory) => {
     setCatPickerVisible(false)
-    router.push(`/event/new?date=${date}&category=${cat}` as any)
+    router.push(`/event/new?date=${date}&category=${cat}${tab === 'me' ? '&owner=me' : ''}` as any)
   }
 
   return (
@@ -112,9 +118,12 @@ export default function DayScreen() {
           <Ionicons name="chevron-back" size={28} color="#222" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>{format(new Date(date), 'M월 d일 (E)', { locale: ko })}</Text>
-        <TouchableOpacity onPress={() => setCatPickerVisible(true)} style={styles.addBtn} hitSlop={8} accessibilityLabel="일정 추가">
-          <Ionicons name="add" size={28} color={primary} />
-        </TouchableOpacity>
+        {/* 상대 캘린더는 보기 전용 */}
+        {tab === 'partner' ? <View style={styles.addSpacer} /> : (
+          <TouchableOpacity onPress={() => setCatPickerVisible(true)} style={styles.addBtn} hitSlop={8} accessibilityLabel="일정 추가">
+            <Ionicons name="add" size={28} color={primary} />
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* 사진이 여러 장이면 사진 위에서는 사진이 먼저 넘어간다 (안쪽 가로 스크롤 우선) */}
@@ -164,6 +173,7 @@ const styles = StyleSheet.create({
   },
   backBtn: { padding: 2 },
   addBtn: { padding: 2 },
+  addSpacer: { width: 32 },
   headerTitle: { fontFamily: FONT_HEADING, fontSize: 17, color: '#222' },
   content: { flexGrow: 1, paddingHorizontal: CONTENT_PAD, paddingTop: 8 },
   divider: { height: 8, backgroundColor: '#F6F6F6', marginHorizontal: -CONTENT_PAD, marginVertical: 24 },
