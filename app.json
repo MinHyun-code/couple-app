@@ -2,7 +2,7 @@
   "expo": {
     "name": "오리로그",
     "slug": "couple-app",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./src/assets/app-icon.png",
     "scheme": "coupleapp",
