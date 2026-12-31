@@ -58,7 +58,7 @@ export default function IdeaSheet({ visible, idea, onClose, onSave }: {
   }
 
   return (
-    <BottomSheet visible={visible} onClose={onClose}>
+    <BottomSheet visible={visible} withKeyboard onClose={onClose}>
       <SheetHeader title={idea ? '버킷리스트 수정' : '새 버킷리스트'} action="저장" color={deep} disabled={!title.trim()} busy={saving} onAction={save} />
       <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <TextInput

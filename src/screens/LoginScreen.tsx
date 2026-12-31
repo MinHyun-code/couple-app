@@ -1,9 +1,9 @@
 import React, { useState } from 'react'
 import {
-  View, Text, TextInput, TouchableOpacity,
-  StyleSheet, KeyboardAvoidingView, Platform,
-  ActivityIndicator, Alert, ScrollView
+  View, Text, TextInput, TouchableOpacity, Image,
+  StyleSheet, ActivityIndicator, Alert, ScrollView, useWindowDimensions,
 } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import * as AppleAuthentication from 'expo-apple-authentication'
 import type { User as AuthUser } from '@supabase/supabase-js'
@@ -11,12 +11,36 @@ import { authApi, userApi } from '../lib/api'
 import { supabase } from '../lib/supabase'
 import { SOCIAL_PROVIDERS, signInWithSocial, type SocialProvider } from '../lib/socialAuth'
 import { useAuthStore } from '../store'
-import { FONT_HEADING } from '../theme'
+import { COLORS, FONTS, THEMES } from '../theme'
+import BottomSheet from '../components/BottomSheet'
+import SocialIcon from '../components/SocialIcon'
 
 type Mode = 'login' | 'signup'
 
+// 앱 아이콘 그림(1024×1024)에서 두 사람이 있는 부분만 잘라서 보여준다
+const ART = { size: 1024, left: 130, top: 240, width: 760, height: 530 }
+
+function CoupleArt({ width }: { width: number }) {
+  const scale = width / ART.width
+  return (
+    <View style={{ width, height: ART.height * scale, overflow: 'hidden' }}>
+      <Image
+        source={require('../assets/app-icon.png')}
+        style={{
+          position: 'absolute', left: -ART.left * scale, top: -ART.top * scale,
+          width: ART.size * scale, height: ART.size * scale,
+        }}
+        accessible
+        accessibilityLabel="마주 보는 두 사람과 하트 그림"
+      />
+    </View>
+  )
+}
+
 export default function LoginScreen() {
   const router = useRouter()
+  const insets = useSafeAreaInsets()
+  const { width, height } = useWindowDimensions()
   const setUser = useAuthStore(s => s.setUser)
   const [mode, setMode] = useState<Mode>('login')
   const [email, setEmail] = useState('')
@@ -30,6 +54,7 @@ export default function LoginScreen() {
   // 로그인 직후: 프로필 확인(없으면 생성) → 스토어에 저장 → 시작 화면으로
   const finishLogin = async (user: AuthUser) => {
     setUser(await userApi.ensureProfile(user))
+    setShowEmail(false)
     router.replace('/')
   }
 
@@ -73,17 +98,19 @@ export default function LoginScreen() {
     }
   }
 
+  const isLogin = mode === 'login'
+
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <ScrollView contentContainerStyle={styles.inner} keyboardShouldPersistTaps="handled">
-        {/* 로고 */}
-        <View style={styles.logoArea}>
-          <Text style={styles.logoEmoji}>💑</Text>
-          <Text style={styles.logoTitle}>우리의 날</Text>
-          <Text style={styles.logoSub}>우리만의 특별한 공간</Text>
+    <View style={styles.container}>
+      <ScrollView
+        contentContainerStyle={[styles.inner, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 12 }]}
+        bounces={false}
+      >
+        <View style={styles.hero}>
+          {/* 작은 화면에서는 그림을 줄여 버튼까지 한 화면에 보이게 한다 */}
+          <CoupleArt width={Math.min(296, width - 80, height * 0.35)} />
+          <Text style={styles.title}>우리의 날</Text>
+          <Text style={styles.tagline}>사소한 하루도, 특별한 추억으로</Text>
         </View>
 
         {/* 소셜 로그인 */}
@@ -94,7 +121,7 @@ export default function LoginScreen() {
               <AppleAuthentication.AppleAuthenticationButton
                 buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
                 buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
-                cornerRadius={12}
+                cornerRadius={16}
                 style={styles.appleBtn}
                 onPress={() => handleSocial('apple')}
               />
@@ -106,12 +133,14 @@ export default function LoginScreen() {
               onPress={() => handleSocial(p.id)}
               disabled={!!socialLoading}
               activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={`${p.name}로 계속하기`}
             >
               {socialLoading === p.id
                 ? <ActivityIndicator color={p.fg} />
                 : (
                   <>
-                    <Text style={[styles.socialMark, { color: p.fg }]}>{p.mark}</Text>
+                    <SocialIcon provider={p.id} color={p.fg} />
                     <Text style={[styles.socialText, { color: p.fg }]}>{p.name}로 계속하기</Text>
                   </>
                 )}
@@ -119,107 +148,110 @@ export default function LoginScreen() {
           ))}
         </View>
 
-        <TouchableOpacity onPress={() => setShowEmail(v => !v)} style={styles.emailToggle}>
-          <Text style={styles.emailToggleText}>{showEmail ? '이메일 로그인 닫기' : '기존 이메일 계정으로 로그인'}</Text>
+        <TouchableOpacity
+          onPress={() => { setMode('login'); setShowEmail(true) }}
+          disabled={!!socialLoading}
+          style={styles.textBtn}
+          accessibilityRole="button"
+        >
+          <Text style={styles.textBtnText}>기존 이메일 계정으로 로그인</Text>
         </TouchableOpacity>
 
-        {showEmail && <>
-        {/* 탭 */}
-        <View style={styles.tabRow}>
-          {(['login', 'signup'] as Mode[]).map(m => (
-            <TouchableOpacity key={m} onPress={() => setMode(m)} style={[styles.tab, mode === m && styles.tabActive]}>
-              <Text style={[styles.tabText, mode === m && styles.tabTextActive]}>
-                {m === 'login' ? '로그인' : '회원가입'}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        {/* 입력 폼 */}
-        <View style={styles.form}>
-          {mode === 'signup' && (
-            <TextInput
-              style={styles.input}
-              placeholder="이름"
-              value={displayName}
-              onChangeText={setDisplayName}
-              placeholderTextColor="#aaa"
-            />
-          )}
-          <TextInput
-            style={styles.input}
-            placeholder="이메일"
-            value={email}
-            onChangeText={setEmail}
-            keyboardType="email-address"
-            autoCapitalize="none"
-            placeholderTextColor="#aaa"
-          />
-          <TextInput
-            style={styles.input}
-            placeholder="비밀번호"
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry
-            placeholderTextColor="#aaa"
-          />
-
-          <TouchableOpacity style={styles.button} onPress={handleSubmit} disabled={loading}>
-            {loading
-              ? <ActivityIndicator color="#fff" />
-              : <Text style={styles.buttonText}>{mode === 'login' ? '로그인' : '회원가입'}</Text>
-            }
-          </TouchableOpacity>
-        </View>
-        </>}
-
-        <TouchableOpacity onPress={() => router.push('/privacy' as any)} style={styles.privacyLink}>
+        <TouchableOpacity onPress={() => router.push('/privacy' as any)} style={styles.privacyLink} accessibilityRole="link">
           <Text style={styles.privacyText}>
             계속하면 <Text style={styles.privacyUnderline}>개인정보처리방침</Text>에 동의하는 것으로 봐요.
           </Text>
         </TouchableOpacity>
       </ScrollView>
-    </KeyboardAvoidingView>
+
+      {/* 이메일 로그인·회원가입 */}
+      <BottomSheet visible={showEmail} onClose={() => { if (!loading) setShowEmail(false) }}>
+        <ScrollView keyboardShouldPersistTaps="handled" bounces={false} style={styles.sheetScroll}>
+          <Text style={styles.sheetTitle}>{isLogin ? '이메일로 로그인' : '이메일로 회원가입'}</Text>
+          {!isLogin && (
+            <>
+              <Text style={styles.label}>이름</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="이름"
+                accessibilityLabel="이름"
+                value={displayName}
+                onChangeText={setDisplayName}
+                placeholderTextColor={COLORS.sub}
+              />
+            </>
+          )}
+          <Text style={styles.label}>이메일</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="이메일 주소"
+            accessibilityLabel="이메일"
+            value={email}
+            onChangeText={setEmail}
+            keyboardType="email-address"
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholderTextColor={COLORS.sub}
+          />
+          <Text style={styles.label}>비밀번호</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="비밀번호"
+            accessibilityLabel="비밀번호"
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry
+            placeholderTextColor={COLORS.sub}
+          />
+          <TouchableOpacity style={styles.submit} onPress={handleSubmit} disabled={loading} accessibilityRole="button">
+            {loading
+              ? <ActivityIndicator color="#fff" />
+              : <Text style={styles.submitText}>{isLogin ? '로그인' : '회원가입'}</Text>}
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => setMode(isLogin ? 'signup' : 'login')}
+            disabled={loading}
+            style={styles.textBtn}
+            accessibilityRole="button"
+          >
+            <Text style={styles.textBtnText}>{isLogin ? '이메일로 회원가입' : '이미 계정이 있어요'}</Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </BottomSheet>
+    </View>
   )
 }
 
-const PINK = '#FF6B9D'
-
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#fff' },
-  inner: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 32, paddingVertical: 48 },
-  logoArea: { alignItems: 'center', marginBottom: 40 },
+  // 배경은 앱 아이콘 그림의 바탕색과 같아야 그림 경계가 보이지 않는다
+  container: { flex: 1, backgroundColor: '#FBF4EE' },
+  inner: { flexGrow: 1, paddingHorizontal: 24 },
+  hero: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 24 },
+  title: { fontFamily: FONTS.extra, fontSize: 34, lineHeight: 42, color: '#5A4336', marginTop: 28 },
+  tagline: { fontFamily: FONTS.medium, fontSize: 16, lineHeight: 24, color: '#7A6255', marginTop: 8 },
   socialList: { gap: 10 },
   socialBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-    borderRadius: 12, paddingVertical: 15, gap: 8, minHeight: 52,
+    borderRadius: 16, minHeight: 52, gap: 8,
   },
   appleBtn: { width: '100%', height: 52 },
   dimmed: { opacity: 0.5 },
-  socialMark: { fontSize: 16, fontWeight: '800', width: 20, textAlign: 'center' },
-  socialText: { fontFamily: FONT_HEADING, fontSize: 16, fontWeight: '700' },
-  emailToggle: { alignSelf: 'center', paddingVertical: 18, marginBottom: 4 },
-  emailToggleText: { fontFamily: FONT_HEADING, fontSize: 14, color: '#aaa', textDecorationLine: 'underline' },
-  privacyLink: { alignSelf: 'center', paddingVertical: 12, marginTop: 12 },
-  privacyText: { fontFamily: FONT_HEADING, fontSize: 12, color: '#bbb', textAlign: 'center' },
+  socialText: { fontFamily: FONTS.semi, fontSize: 16 },
+  textBtn: { alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 16, marginTop: 10 },
+  textBtnText: { fontFamily: FONTS.semi, fontSize: 14, color: COLORS.body },
+  privacyLink: { alignSelf: 'center', paddingVertical: 10 },
+  privacyText: { fontFamily: FONTS.medium, fontSize: 12, lineHeight: 18, color: '#6F5F69', textAlign: 'center' },
   privacyUnderline: { textDecorationLine: 'underline' },
-  logoEmoji: { fontSize: 64, marginBottom: 8 },
-  logoTitle: { fontFamily: FONT_HEADING, fontSize: 28, color: PINK, marginBottom: 4 },
-  logoSub: { fontFamily: FONT_HEADING, fontSize: 16, color: '#aaa' },
-  tabRow: { flexDirection: 'row', backgroundColor: '#f5f5f5', borderRadius: 12, marginBottom: 24, padding: 4 },
-  tab: { flex: 1, paddingVertical: 10, alignItems: 'center', borderRadius: 10 },
-  tabActive: { backgroundColor: '#fff', shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 4, elevation: 2 },
-  tabText: { fontFamily: FONT_HEADING, fontSize: 17, color: '#999', fontWeight: '500' },
-  tabTextActive: { fontFamily: FONT_HEADING, color: PINK, fontWeight: '700' },
-  form: { gap: 12 },
+  sheetScroll: { flexGrow: 0 },
+  sheetTitle: { fontFamily: FONTS.extra, fontSize: 22, lineHeight: 30, color: COLORS.ink, marginTop: 8, marginBottom: 2 },
+  label: { fontFamily: FONTS.semi, fontSize: 13, color: COLORS.body, marginTop: 16, marginBottom: 6 },
   input: {
-    fontFamily: FONT_HEADING, borderWidth: 1.5, borderColor: '#ececec', borderRadius: 12,
-    paddingHorizontal: 16, paddingVertical: 14,
-    fontSize: 17, color: '#333', backgroundColor: '#fafafa'
+    fontFamily: FONTS.medium, fontSize: 16, color: COLORS.ink, height: 52,
+    borderRadius: 14, paddingHorizontal: 16, backgroundColor: COLORS.field,
   },
-  button: {
-    backgroundColor: PINK, borderRadius: 12,
-    paddingVertical: 16, alignItems: 'center', marginTop: 8
+  submit: {
+    height: 54, borderRadius: 16, marginTop: 20, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: THEMES.pink.deep,
   },
-  buttonText: { fontFamily: FONT_HEADING, color: '#fff', fontSize: 16, fontWeight: '700' },
+  submitText: { fontFamily: FONTS.semi, fontSize: 16, color: '#fff' },
 })

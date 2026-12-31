@@ -19,17 +19,18 @@ import { useCoupleStore, useThemeStore } from '../store'
 import { REGIONS, REGION_VIEWBOX, REGION_VIEWBOX_SIZE, getRegionBBox, findRegionAtPoint, warmUpRegionRings, type Region } from '../data/regions'
 import BottomSheet from '../components/BottomSheet'
 import QuickBar from '../components/QuickBar'
+import RegionOutline from '../components/RegionOutline'
 import MapTiles, { EMPTY_REGION, type MapTilesRef, type MapView } from '../components/MapTiles'
 import type { CalendarEvent } from '../types'
 import { COLORS, FONTS, THEMES, visitLevel, visitShades } from '../theme'
 
 const MAX_SCALE = 8
 const SCREEN_H = Dimensions.get('window').height
-// 화면에 실제로 보이는 선 굵기(pt). 배율에 따라 두 값 사이를 선형 보간 (최대 축소 -> 최대 확대)
-const STROKE_AT_MIN_ZOOM = 0.3
-const STROKE_AT_MAX_ZOOM = 0.5
-const SELECTED_STROKE_AT_MIN_ZOOM = 1.8
-const SELECTED_STROKE_AT_MAX_ZOOM = 1.2
+// 전체 지도에서 지역 사이 경계선 굵기(pt). 확대하면 지도와 같은 비율로 커진다.
+// 확대가 끝난 뒤에도 그 굵기 그대로 그려야 선이 갑자기 얇아지지 않는다.
+const BORDER_WIDTH = 0.25
+// 선택한 지역 테두리는 배율과 상관없이 항상 같은 굵기
+const OUTLINE_WIDTH = 1.5
 
 // 이 지역 일정 중 가장 최근 사진
 const photoOf = (list: CalendarEvent[]) => {
@@ -40,27 +41,16 @@ const photoOf = (list: CalendarEvent[]) => {
   return null
 }
 
-const strokesAt = (scale: number) => {
-  const progress = (scale - 1) / (MAX_SCALE - 1)
-  return {
-    strokeWidth: STROKE_AT_MIN_ZOOM + (STROKE_AT_MAX_ZOOM - STROKE_AT_MIN_ZOOM) * progress,
-    selectedStrokeWidth: SELECTED_STROKE_AT_MIN_ZOOM + (SELECTED_STROKE_AT_MAX_ZOOM - SELECTED_STROKE_AT_MIN_ZOOM) * progress,
-  }
-}
-
 // 전체 지도는 2배 크기로 그려 두고 줄여서 보여준다 (손가락으로 움직이는 동안 덜 흐리게)
 const BASE_RESOLUTION = 2
 
 // 지역 도형들. 확대/이동으로 화면이 다시 그려질 때 바뀐 게 없으면 건너뛰도록 memo
-const RegionPaths = React.memo(function RegionPaths({ regions, visits, shades, background, deep, strokeWidth, selected, selectedStrokeWidth }: {
+const RegionPaths = React.memo(function RegionPaths({ regions, visits, shades, background, strokeWidth }: {
   regions: Region[]
   visits: Record<string, number>
   shades: [string, string, string]
   background: string
-  deep: string
   strokeWidth: number
-  selected: Region | null
-  selectedStrokeWidth: number
 }) {
   return (
     <>
@@ -78,16 +68,6 @@ const RegionPaths = React.memo(function RegionPaths({ regions, visits, shades, b
         />
         )
       })}
-      {selected && (
-        <Path
-          d={selected.d}
-          fill="none"
-          stroke={deep}
-          strokeWidth={selectedStrokeWidth}
-          strokeLinejoin="round"
-          vectorEffect="non-scaling-stroke"
-        />
-      )}
     </>
   )
 })
@@ -127,16 +107,55 @@ export default function MapScreen() {
   }
   useEffect(() => cancelRedraw, [])
   const redrawSharpMap = () => {
+    zooming.current = false
     const state = zoomRef.current?.getState()
     if (!state) return
     tilesRef.current?.settle({ scale: state.scale, translateX: state.translateX, translateY: state.translateY })
   }
-  const handleSettled = (view: MapView) =>
+  // 선택한 지역 테두리를 그려 둘 배율 (확대 중이면 도착할 배율)
+  const [outlineScale, setOutlineScale] = useState(1)
+  const zooming = useRef(false)
+  const handleSettled = (view: MapView) => {
     setSettled(prev => (Math.abs(prev.scale - view.scale) < 0.001 ? prev : view))
+    if (!zooming.current) setOutlineScale(view.scale) // 이미 다음 확대를 시작했으면 그 배율을 유지
+  }
 
-  const { strokeWidth, selectedStrokeWidth } = strokesAt(settledScale)
-  // 전체 지도는 배율만큼 늘어나면서 선도 같이 굵어지므로 그만큼 나눠서 그린다
-  const baseStrokeRatio = BASE_RESOLUTION / settledScale
+  // 선택한 지역 테두리와 도착할 화면의 선명한 지도를 먼저 그려 두고 확대를 시작한다
+  const [zoomTo, setZoomTo] = useState<{ scale: number; center: { x: number; y: number } } | null>(null)
+  const startZoom = useCallback((scale: number, center: { x: number; y: number }) => {
+    cancelRedraw()
+    zooming.current = true
+    setOutlineScale(scale)
+    setZoomTo({ scale, center })
+  }, [])
+  useEffect(() => {
+    if (!zoomTo) return
+    let started = false
+    const start = () => {
+      if (started) return
+      started = true
+      zoomRef.current?.zoom(zoomTo.scale, zoomTo.center)
+      scheduleRedraw(380) // 확대 애니메이션(0.3초)이 끝난 뒤 마무리
+    }
+    // zoom()이 도착할 자리. 지도 밖으로 나가지 않게 제한하는 것까지 똑같이 계산한다
+    const { scale, center } = zoomTo
+    const target = (at: number, child: number, container: number) => {
+      const bound = Math.max(0, child * scale - container) / 2
+      const offset = (child / 2 - Math.min(child, Math.max(0, at))) * scale
+      return Math.min(bound, Math.max(-bound, offset))
+    }
+    tilesRef.current?.prepare({
+      scale,
+      translateX: target(center.x, fittedSize.width, mapSize.width),
+      translateY: target(center.y, fittedSize.height, mapSize.height),
+    }, start)
+    const fallback = setTimeout(start, 300) // 그리는 게 늦어져도 오래 기다리지 않는다
+    return () => {
+      started = true
+      clearTimeout(fallback)
+    }
+  }, [zoomTo])
+
 
   const [events, setEvents] = useState<CalendarEvent[]>([])
   const [loading, setLoading] = useState(false)
@@ -281,8 +300,7 @@ export default function MapScreen() {
     if (size && size * scale < TAPPABLE && scale < MAX_SCALE - 0.1) {
       // 너무 작은 곳: 누른 자리를 먼저 확대하고, 거기서 다시 고르게 한다
       closeSheet()
-      zoomRef.current?.zoom(Math.min(MAX_SCALE, Math.max(4, 44 / size)), child)
-      scheduleRedraw(380)
+      startZoom(Math.min(MAX_SCALE, Math.max(4, 44 / size)), child)
       return
     }
     focusOnRegion(region)
@@ -317,13 +335,12 @@ export default function MapScreen() {
 
     // 시트가 아래쪽을 가리므로 지역이 화면 위쪽에 오도록 중심을 조금 아래로 잡는다
     const below = (mapSize.height * 0.22) / targetScale
-    zoomRef.current?.zoom(targetScale, { x: bbox.cx * childScale, y: bbox.cy * childScale + below })
-    // 확대 애니메이션(0.3초)이 끝난 뒤 새로 그린다
-    scheduleRedraw(380)
-  }, [fittedSize.width, mapSize, openSheet])
+    startZoom(targetScale, { x: bbox.cx * childScale, y: bbox.cy * childScale + below })
+  }, [fittedSize.width, mapSize, openSheet, startZoom])
 
   const showWholeMap = () => {
     closeSheet()
+    setZoomTo(null) // 아직 시작 안 한 확대는 취소
     zoomRef.current?.reset(true)
     scheduleRedraw(380)
   }
@@ -395,10 +412,7 @@ export default function MapScreen() {
                       visits={visits}
                       shades={shades}
                       background={bg}
-                      deep={deep}
-                      strokeWidth={strokeWidth * baseStrokeRatio}
-                      selected={selectedRegion}
-                      selectedStrokeWidth={selectedStrokeWidth * baseStrokeRatio}
+                      strokeWidth={BORDER_WIDTH * BASE_RESOLUTION}
                     />
                   </Svg>
                 </Pressable>
@@ -412,12 +426,22 @@ export default function MapScreen() {
                 mapSize={mapSize}
                 fittedSize={fittedSize}
                 visits={visits}
-                selectedCode={selectedRegion?.code ?? null}
                 shades={shades}
                 background={bg}
-                deep={deep}
-                strokesAt={strokesAt}
+                borderWidth={BORDER_WIDTH}
                 onSettled={handleSettled}
+              />
+            )}
+            {fittedSize.width > 0 && selectedRegion && (
+              <RegionOutline
+                key={selectedRegion.code}
+                region={selectedRegion}
+                drawnScale={outlineScale}
+                live={live}
+                mapSize={mapSize}
+                fittedSize={fittedSize}
+                color={deep}
+                strokeWidth={OUTLINE_WIDTH}
               />
             )}
             {settledScale > 1.01 && (
@@ -457,7 +481,7 @@ export default function MapScreen() {
             renderItem={({ item }) => {
               const photo = photoOf([item])
               return (
-                <TouchableOpacity style={styles.eventRow} onPress={() => { closeSheet(); router.push(`/event/${item.id}` as any) }} activeOpacity={0.7}>
+                <TouchableOpacity style={styles.eventRow} onPress={() => router.push(`/event/${item.id}` as any)} activeOpacity={0.7}>
                   {photo && <Image source={{ uri: photo }} style={styles.eventPhoto} contentFit="cover" cachePolicy="memory-disk" />}
                   <View style={styles.flex1}>
                     <Text style={styles.eventTitle} numberOfLines={1}>{item.title}</Text>
@@ -503,7 +527,7 @@ export default function MapScreen() {
         </View>
       )}
 
-      <BottomSheet visible={searchVisible} onClose={() => setSearchVisible(false)}>
+      <BottomSheet visible={searchVisible} withKeyboard onClose={() => setSearchVisible(false)}>
         <View style={styles.searchField}>
           <Ionicons name="search" size={20} color={COLORS.sub} />
           <TextInput

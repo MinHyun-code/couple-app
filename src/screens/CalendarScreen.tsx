@@ -1,65 +1,41 @@
-import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
+import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react'
 import {
   View, Text, TouchableOpacity, Pressable, StyleSheet, ScrollView,
-  Animated, Easing, LayoutChangeEvent,
-  PanResponder, Dimensions, ActivityIndicator, Modal
+  LayoutChangeEvent, Dimensions, ActivityIndicator, Modal
 } from 'react-native'
-import Reanimated, { FadeIn } from 'react-native-reanimated'
+import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated'
+import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { Image } from 'expo-image'
 import { useRouter, useFocusEffect } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { format, differenceInCalendarDays } from 'date-fns'
+import { format } from 'date-fns'
 import { Ionicons } from '@expo/vector-icons'
 import DefaultAvatar from '../components/DefaultAvatar'
 import EventComposeSheet from '../components/EventComposeSheet'
+import PersonalDaySheet from '../components/PersonalDaySheet'
 import QuickBar, { QUICK_BAR_SPACE } from '../components/QuickBar'
-import { SkeletonBlock } from '../components/EventDetailSkeleton'
+import MonthGrid, { DAY_CELL_PAD_TOP, MonthNumbers, weeksInMonth } from '../components/MonthGrid'
 import { calendarApi } from '../lib/api'
 import { coupleNames, inCalendarTab, parseDay } from '../lib/calendarTab'
-import { daysLeftText, daysTogether, nextMilestone } from '../lib/anniversary'
+import { daysTogether, nextMilestone } from '../lib/anniversary'
 import { useAuthStore, useCalendarTabStore, useCoupleStore, useThemeStore, useViewedDateStore } from '../store'
 import type { CalendarEvent, User } from '../types'
 import { calendarColors, COLORS, FONTS, THEMES, type CalendarTab, type TabColors } from '../theme'
 
 const SCREEN_W = Dimensions.get('window').width
 const SLIDE_W = SCREEN_W - 16  // calWrap paddingHorizontal: 8 per side
-const DAY_CELL_PAD_TOP = 4  // 날짜 칸 안에서 숫자 위 여백 (로딩 스피너 위치 계산에도 사용)
-const DAY_NUM_H = 32
-const UPCOMING_COUNT = 2
-
-const OTHER_MONTH = '#D9CDD2'
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토']
 
-type DayItem = { dateString: string; day: number; otherMonth: boolean }
-
-function buildDays(year: number, month: number) {
-  const firstWeekday = new Date(year, month - 1, 1).getDay()
-  const daysInMonth = new Date(year, month, 0).getDate()
-  const prevMonthTotal = new Date(year, month - 1, 0).getDate()
-
-  const days: DayItem[] = []
-
-  for (let i = firstWeekday - 1; i >= 0; i--) {
-    const d = prevMonthTotal - i
-    const y = month === 1 ? year - 1 : year
-    const m = month === 1 ? 12 : month - 1
-    days.push({ dateString: `${y}-${pad(m)}-${pad(d)}`, day: d, otherMonth: true })
-  }
-  for (let d = 1; d <= daysInMonth; d++) {
-    days.push({ dateString: `${year}-${pad(month)}-${pad(d)}`, day: d, otherMonth: false })
-  }
-  const numWeeks = Math.ceil(days.length / 7)
-  const ny = month === 12 ? year + 1 : year
-  const nm = month === 12 ? 1 : month + 1
-  let nd = 1
-  while (days.length < numWeeks * 7) {
-    days.push({ dateString: `${ny}-${pad(nm)}-${pad(nd)}`, day: nd++, otherMonth: true })
-  }
-
-  return { days, numWeeks }
+// 달을 하나의 숫자로: 넘긴 위치와 앞뒤 달 계산용
+type Month = { year: number; month: number }
+const toIndex = ({ year, month }: Month) => year * 12 + month - 1
+const fromIndex = (i: number): Month => ({ year: Math.floor(i / 12), month: (i % 12) + 1 })
+const thisMonth = (): Month => ({ year: new Date().getFullYear(), month: new Date().getMonth() + 1 })
+const BASE = toIndex(thisMonth()) // 이 달을 가로 위치 0으로 둔다
+const slideX = (index: number) => {
+  'worklet'
+  return -(index - BASE) * SLIDE_W
 }
-
-type UpcomingItem = { key: string; title: string; date: string; eventId?: string }
 
 // 오른쪽 위 프로필 버튼 3개. 고른 것만 이름과 함께 펼쳐진다
 function CalendarSwitch({ tab, colors, names, user, partner, onChange }: {
@@ -104,8 +80,6 @@ function CalendarSwitch({ tab, colors, names, user, partner, onChange }: {
   )
 }
 
-const pad = (n: number) => String(n).padStart(2, '0')
-
 export default function CalendarScreen() {
   const router = useRouter()
   const insets = useSafeAreaInsets()
@@ -117,184 +91,98 @@ export default function CalendarScreen() {
   const setTab = useCalendarTabStore(s => s.setTab)
   const { bg, deep: sunday } = THEMES[themeKey]
   const colors = calendarColors(themeKey)
-  const { color: primary, soft, deep } = colors[tab]
+  const { color: primary, deep } = colors[tab]
   const names = coupleNames(couple, user, partner)
 
   // 화면으로 돌아올 때마다 다시 계산 (앱을 켜둔 채 날이 바뀐 경우)
   const [today, setToday] = useState(() => format(new Date(), 'yyyy-MM-dd'))
-  const [upcomingEvents, setUpcomingEvents] = useState<CalendarEvent[]>([])
-  const [compose, setCompose] = useState<{ pickDate: boolean } | null>(null)
-  // 세 캘린더의 일정을 한 번에 받아두고 고른 캘린더 것만 보여준다 (바꿀 때 기다리지 않게)
-  const [allEvents, setEvents] = useState<CalendarEvent[]>([])
-  const [currentMonth, setCurrentMonth] = useState(() => ({
-    year: new Date().getFullYear(),
-    month: new Date().getMonth() + 1,
-  }))
-  const [frozenPrevMonth, setFrozenPrevMonth] = useState(() => {
-    const m = new Date().getMonth() + 1
-    const y = new Date().getFullYear()
-    return m === 1 ? { year: y - 1, month: 12 } : { year: y, month: m - 1 }
-  })
-  const [frozenNextMonth, setFrozenNextMonth] = useState(() => {
-    const m = new Date().getMonth() + 1
-    const y = new Date().getFullYear()
-    return m === 12 ? { year: y + 1, month: 1 } : { year: y, month: m + 1 }
-  })
-  const events = useMemo(() => allEvents.filter(e => inCalendarTab(e, tab, user?.id)), [allEvents, tab, user?.id])
+  // 개인 캘린더(나 / 상대)에서 누른 날짜. 닫히는 동안에도 내용이 보이도록 날짜는 남겨둔다
+  const [daySheet, setDaySheet] = useState({ visible: false, date: '' })
+  const [composing, setComposing] = useState(false)
+  const [currentMonth, setCurrentMonth] = useState(thisMonth)
+  const monthIndex = toIndex(currentMonth)
+  // 받아둔 달들의 일정 (달 번호 → 일정). 세 캘린더의 일정을 한 번에 받아두고 고른 캘린더 것만 보여준다
+  const [months, setMonths] = useState<Record<number, CalendarEvent[]>>({})
+  const monthEvents = months[monthIndex]
+  const events = useMemo(() => (monthEvents ?? []).filter(e => inCalendarTab(e, tab, user?.id)), [monthEvents, tab, user?.id])
   const [monthPickerVisible, setMonthPickerVisible] = useState(false)
   const [pickerYear, setPickerYear] = useState(currentMonth.year)
   const [calHeight, setCalHeight] = useState(0)
-  const [loading, setLoading] = useState(false)
+  const [fetching, setFetching] = useState(false)
   // 날짜 그리드가 실제로 시작하는 y 위치 (헤더·리본·요일 줄 아래) — 로딩 스피너 위치 계산용
   const [gridTop, setGridTop] = useState(0)
 
-  const slideAnim = useRef(new Animated.Value(0)).current
-  const isAnimating = useRef(false)
   const goingToEvent = useRef(false)
-  const pendingSlideReset = useRef<number>(0)
+  const numWeeks = weeksInMonth(currentMonth.year, currentMonth.month)
 
-  const { days, numWeeks } = useMemo(() => buildDays(currentMonth.year, currentMonth.month), [currentMonth])
-
-  const { days: prevDays, numWeeks: prevNumWeeks } = useMemo(
-    () => buildDays(frozenPrevMonth.year, frozenPrevMonth.month),
-    [frozenPrevMonth]
-  )
-
-  const { days: nextDays, numWeeks: nextNumWeeks } = useMemo(
-    () => buildDays(frozenNextMonth.year, frozenNextMonth.month),
-    [frozenNextMonth]
-  )
-
-  // 다가오는 일정과 입력창 자리를 남기고 5주를 채운다. 화면이 작거나 6주인 달은 아래로 스크롤
+  // 입력창 자리를 남기고, 6주인 달도 스크롤 없이 다 보이는 높이 (화면이 작으면 아래로 스크롤)
   const dayH = useMemo(() => {
     if (calHeight === 0) return 60
-    const below = 46 + UPCOMING_COUNT * 53 + QUICK_BAR_SPACE
-    return Math.min(78, Math.max(58, Math.floor((calHeight - gridTop - below) / 5)))
+    return Math.min(90, Math.max(58, Math.floor((calHeight - gridTop - QUICK_BAR_SPACE) / 6)))
   }, [calHeight, gridTop])
-
-  // currentMonth가 바뀐 후: 위치 리셋 + frozen 인접 달 동기화
-  useEffect(() => {
-    if (pendingSlideReset.current) {
-      pendingSlideReset.current = 0
-      slideAnim.setValue(0)
-    }
-    setFrozenPrevMonth(
-      currentMonth.month === 1
-        ? { year: currentMonth.year - 1, month: 12 }
-        : { year: currentMonth.year, month: currentMonth.month - 1 }
-    )
-    setFrozenNextMonth(
-      currentMonth.month === 12
-        ? { year: currentMonth.year + 1, month: 1 }
-        : { year: currentMonth.year, month: currentMonth.month + 1 }
-    )
-  }, [currentMonth])
-
-  // 날짜별 일정 제목
-  const titlesByDate = useMemo(() => {
-    const map: Record<string, string[]> = {}
-    events.forEach(e => { (map[e.event_date] ??= []).push(e.title) })
-    return map
-  }, [events])
-
-  // 사귄 날 기준 100일 단위·N주년 자동 표시 (현재 달만)
-  const milestonesByDate = useMemo(() => {
-    const map: Record<string, string> = {}
-    if (!couple?.anniversary || tab !== 'us') return map // 기념일은 우리 캘린더에만
-    const [sy, sm, sd] = couple.anniversary.split('-').map(Number)
-    const start = new Date(sy, sm - 1, sd)
-    const daysInMonth = new Date(currentMonth.year, currentMonth.month, 0).getDate()
-    for (let d = 1; d <= daysInMonth; d++) {
-      const date = new Date(currentMonth.year, currentMonth.month - 1, d)
-      const key = `${currentMonth.year}-${pad(currentMonth.month)}-${pad(d)}`
-      const years = currentMonth.year - sy
-      if (years > 0 && currentMonth.month === sm && d === sd) {
-        map[key] = `${years}주년`
-        continue
-      }
-      const n = differenceInCalendarDays(date, start) + 1
-      if (n > 0 && n % 100 === 0) map[key] = `${n}일`
-    }
-    return map
-  }, [couple?.anniversary, currentMonth, tab])
 
   const togetherDays = daysTogether(couple?.anniversary, parseDay(today))
   const nextDay = nextMilestone(couple?.anniversary, parseDay(today))
 
-  const upcoming = useMemo<UpcomingItem[]>(() => {
-    const items: UpcomingItem[] = upcomingEvents
-      .filter(e => inCalendarTab(e, tab, user?.id))
-      .map(e => ({ key: `${e.id}-${e.event_date}`, title: e.title, date: e.event_date, eventId: e.id }))
-    if (tab === 'us' && nextDay) {
-      items.push({ key: 'milestone', title: `우리 ${nextDay.label}`, date: nextDay.date })
-    }
-    return items.sort((a, b) => a.date.localeCompare(b.date)).slice(0, UPCOMING_COUNT)
-  }, [upcomingEvents, tab, user?.id, nextDay?.date, nextDay?.label])
+  const slideTarget = useRef(monthIndex) // 보고 있거나, 지금 넘어가고 있는 달
+  const sliding = useRef(false)
+  const afterSlide = useRef<(() => void)[]>([])
+  const preparedMonth = useRef<number | null>(null)
 
-  // 날짜별 첫 번째 이미지 URL
-  const imagesByDate = useMemo(() => {
-    const map: Record<string, { url: string; thumb: string | null }> = {}
-    events.forEach(e => {
-      if (map[e.event_date]) return // 이미 있으면 건너뜀
-      const firstImg = e.media?.find(m => m.media_type === 'image')
-      if (firstImg) map[e.event_date] = { url: firstImg.url, thumb: firstImg.thumbnail_url }
-    })
-    return map
-  }, [events])
-
-  // 사진이 하나씩 뜨지 않도록, 그 달 썸네일을 모두 받은 뒤 한꺼번에 보여준다
-  // (느린 네트워크에서는 최대 3초까지만 기다림. 다시 불러올 때는 보이던 사진을 유지)
-  const [shownImages, setShownImages] = useState<typeof imagesByDate>({})
-  useEffect(() => {
-    const images = Object.values(imagesByDate)
-    if (images.length === 0) { setShownImages(imagesByDate); return }
-    let cancelled = false
-    const reveal = () => {
-      if (cancelled) return
-      cancelled = true
-      setShownImages(imagesByDate)
-      // 선명한 원본은 썸네일을 띄운 다음에 받는다 (먼저 받으면 썸네일이 늦어짐)
-      Image.prefetch(images.map(i => i.url)).catch(() => {})
-    }
-    const timer = setTimeout(reveal, 3000)
-    Image.prefetch(images.map(i => i.thumb ?? i.url)).then(reveal, reveal)
-    return () => { cancelled = true; clearTimeout(timer) }
-  }, [imagesByDate])
-
-  const loadEvents = useCallback(async () => {
+  // 한 달치 일정을 받는다. 받아둔 달은 바로 보여주고 뒤에서 새로 고친다
+  const requestSeq = useRef(0)
+  const appliedSeq = useRef<Record<number, number>>({}) // 달마다 마지막으로 반영한 요청 번호
+  const inFlight = useRef(new Set<number>())
+  const loadMonth = useCallback(async (index: number) => {
     if (!couple) return
-    setLoading(true)
+    const seq = ++requestSeq.current
+    inFlight.current.add(index)
     try {
-      const data = await calendarApi.getByMonth(couple.id, currentMonth.year, currentMonth.month)
-      setEvents(data)
+      const { year, month } = fromIndex(index)
+      const data = await calendarApi.getByMonth(couple.id, year, month)
+      const apply = () => {
+        // 응답 순서가 뒤바뀌어도 더 나중에 보낸 요청의 결과를 덮어쓰지 않는다
+        if ((appliedSeq.current[index] ?? 0) > seq) return
+        appliedSeq.current[index] = seq
+        setMonths(prev => ({ ...prev, [index]: data }))
+      }
+      // 넘어가는 중에 화면을 다시 그리면 버벅이므로 다 넘어간 뒤에 보여준다
+      if (sliding.current) afterSlide.current.push(apply)
+      else apply()
     } catch {} finally {
-      setLoading(false)
+      inFlight.current.delete(index)
+      if (slideTarget.current === index) setFetching(false)
     }
-  }, [couple, currentMonth])
+  }, [couple])
+  const loadEvents = useCallback(() => loadMonth(monthIndex), [loadMonth, monthIndex])
 
-  useEffect(() => { loadEvents() }, [loadEvents])
-
-  const loadUpcoming = useCallback(async () => {
-    if (!couple) return
-    try { setUpcomingEvents(await calendarApi.getUpcoming(couple.id, format(new Date(), 'yyyy-MM-dd'))) } catch {}
-  }, [couple?.id])
+  // 연동한 커플이 바뀌면 받아둔 달을 모두 버린다
+  useEffect(() => { setMonths({}) }, [couple?.id])
+  useEffect(() => {
+    // 손으로 넘긴 달은 손을 떼는 순간 이미 불러오기 시작했다
+    if (preparedMonth.current !== monthIndex) loadEvents()
+    preparedMonth.current = null
+    setFetching(inFlight.current.has(monthIndex))
+  }, [loadEvents])
 
   const loadEventsRef = useRef(loadEvents)
   useEffect(() => { loadEventsRef.current = loadEvents }, [loadEvents])
 
   useFocusEffect(useCallback(() => {
     setToday(format(new Date(), 'yyyy-MM-dd'))
-    loadUpcoming()
-  }, [loadUpcoming]))
+  }, []))
 
+  const focusedOnce = useRef(false)
   useFocusEffect(useCallback(() => {
     if (goingToEvent.current) {
       goingToEvent.current = false
       loadEventsRef.current()
       return
     }
-    const now = new Date()
-    setCurrentMonth({ year: now.getFullYear(), month: now.getMonth() + 1 })
+    // 달이 바뀌면 알아서 불러오므로, 이미 이번 달이면 직접 새로 고친다 (처음 열 때는 제외)
+    if (focusedOnce.current && slideTarget.current === toIndex(thisMonth())) loadEventsRef.current()
+    focusedOnce.current = true
+    setCurrentMonth(p => (toIndex(p) === toIndex(thisMonth()) ? p : thisMonth()))
   }, []))
 
   // 날짜별 일정 화면에서 다른 달로 넘기면 뒤에 있는 캘린더도 그 달로 미리 바꿔둔다 (돌아올 때 깜빡이지 않게)
@@ -305,78 +193,84 @@ export default function CalendarScreen() {
     setCurrentMonth(p => (p.year === year && p.month === month ? p : { year, month }))
   }, [viewedDate])
 
-  // 날짜를 누르면 그날 일정을 상세 화면 모양으로 보여주는 화면으로 이동
+  // 우리 캘린더는 그날 일정을 상세 화면 모양으로 보여주는 화면으로, 개인 캘린더는 간단한 창으로
   const handleDayPress = useCallback((dateString: string) => {
+    if (tab !== 'us') { setDaySheet({ visible: true, date: dateString }); return }
     if (goingToEvent.current) return // 빠르게 두 번 눌러도 화면이 한 번만 열리게
     goingToEvent.current = true
     router.push(`/day/${dateString}` as any)
-  }, [router])
+  }, [router, tab])
 
-  const handleUpcomingPress = (item: UpcomingItem) => {
-    if (goingToEvent.current) return
-    goingToEvent.current = true
-    router.push((item.eventId ? `/event/${item.eventId}` : `/day/${item.date}`) as any)
-  }
+  const closeDaySheet = () => setDaySheet(p => ({ ...p, visible: false }))
 
   // 새로 등록한 일정이 있는 달을 보여준다
   const handleSaved = (date: string) => {
     const [year, month] = date.split('-').map(Number)
-    if (year === currentMonth.year && month === currentMonth.month) loadEvents()
-    else setCurrentMonth({ year, month })
-    loadUpcoming()
+    if (year === currentMonth.year && month === currentMonth.month) { loadEvents(); return }
+    setMonths({}) // 다른 달로 옮긴 일정이 원래 달에 잠깐 남아 보이지 않게
+    setCurrentMonth({ year, month })
   }
 
-  const changeMonthWithAnim = useCallback((direction: 'prev' | 'next') => {
-    if (isAnimating.current) return
-    isAnimating.current = true
-    const outX = direction === 'prev' ? SLIDE_W : -SLIDE_W
-    Animated.timing(slideAnim, { toValue: outX, duration: 200, easing: Easing.out(Easing.ease), useNativeDriver: true }).start(() => {
-      pendingSlideReset.current = 1
-      setCurrentMonth(p =>
-        direction === 'prev'
-          ? (p.month === 1 ? { year: p.year - 1, month: 12 } : { ...p, month: p.month - 1 })
-          : (p.month === 12 ? { year: p.year + 1, month: 1 } : { ...p, month: p.month + 1 })
-      )
-      isAnimating.current = false
+  // ── 좌우로 넘기기: 손가락을 따라 움직이는 일은 UI 스레드에서만 하고, 다 넘어간 뒤에 달을 바꾼다 ──
+  const slide = useSharedValue(slideX(monthIndex))
+  const target = useSharedValue(monthIndex)
+  const dragStart = useSharedValue(0)
+  const dragging = useSharedValue(false)
+  const slideStyle = useAnimatedStyle(() => ({ transform: [{ translateX: slide.value }] }))
+
+  const flushAfterSlide = () => afterSlide.current.splice(0).forEach(apply => apply())
+  const beginSlide = (index: number) => {
+    sliding.current = true
+    slideTarget.current = index
+    preparedMonth.current = index
+    loadMonthRef.current(index)
+  }
+  const endSlide = (index: number) => {
+    if (!sliding.current) return
+    sliding.current = false
+    setCurrentMonth(fromIndex(index))
+    flushAfterSlide()
+  }
+  const loadMonthRef = useRef(loadMonth)
+  useEffect(() => { loadMonthRef.current = loadMonth }, [loadMonth])
+
+  const pan = useMemo(() => Gesture.Pan()
+    .activeOffsetX([-10, 10])
+    .failOffsetY([-12, 12])
+    .onStart(() => {
+      // 넘어가는 중에 다시 잡으면 그 자리에서 이어서 움직인다
+      dragging.value = true
+      dragStart.value = slide.value
+      runOnJS(endSlide)(target.value)
     })
-  }, [slideAnim])
+    .onUpdate(e => { slide.value = dragStart.value + e.translationX })
+    .onEnd(e => {
+      dragging.value = false
+      const flick = Math.abs(e.velocityX) > 400 && e.velocityX * e.translationX > 0
+      const step = flick || Math.abs(e.translationX) > SLIDE_W * 0.25 ? (e.translationX > 0 ? -1 : 1) : 0
+      const next = target.value + step
+      target.value = next
+      if (step !== 0) runOnJS(beginSlide)(next)
+      slide.value = withTiming(slideX(next), { duration: 240, easing: Easing.out(Easing.cubic) }, finished => {
+        if (finished && step !== 0) runOnJS(endSlide)(next)
+      })
+    })
+    .onFinalize(() => {
+      // 끌다가 다른 동작에 밀려 취소되면 제자리로 (그냥 누른 것은 해당 없음)
+      if (!dragging.value) return
+      dragging.value = false
+      slide.value = withTiming(slideX(target.value), { duration: 200 })
+    }), [])
 
-  const panResponder = useRef(PanResponder.create({
-    onStartShouldSetPanResponder: () => false,
-    onMoveShouldSetPanResponder: (_, gs) =>
-      Math.abs(gs.dx) > Math.abs(gs.dy) && Math.abs(gs.dx) > 10,
-    onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: () => {
-      slideAnim.stopAnimation()
-    },
-    onPanResponderMove: (_, gs) => {
-      slideAnim.setValue(gs.dx)
-    },
-    onPanResponderRelease: (_, gs) => {
-      const { dx, vx } = gs
-      const flick = Math.abs(vx) > 0.4
-      const dragged = Math.abs(dx) > SCREEN_W * 0.25
-
-      if ((flick || dragged) && dx > 0) {
-        const duration = Math.min(220, Math.max(120, (SLIDE_W - dx) / Math.max(Math.abs(vx), 0.5) * 0.4))
-        Animated.timing(slideAnim, { toValue: SLIDE_W, duration, easing: Easing.out(Easing.ease), useNativeDriver: true }).start(() => {
-          pendingSlideReset.current = 1
-          setCurrentMonth(p => p.month === 1 ? { year: p.year - 1, month: 12 } : { ...p, month: p.month - 1 })
-        })
-      } else if ((flick || dragged) && dx < 0) {
-        const duration = Math.min(220, Math.max(120, (SLIDE_W + dx) / Math.max(Math.abs(vx), 0.5) * 0.4))
-        Animated.timing(slideAnim, { toValue: -SLIDE_W, duration, easing: Easing.out(Easing.ease), useNativeDriver: true }).start(() => {
-          pendingSlideReset.current = 1
-          setCurrentMonth(p => p.month === 12 ? { year: p.year + 1, month: 1 } : { ...p, month: p.month + 1 })
-        })
-      } else {
-        Animated.timing(slideAnim, { toValue: 0, duration: 220, easing: Easing.out(Easing.ease), useNativeDriver: true }).start()
-      }
-    },
-    onPanResponderTerminate: () => {
-      Animated.timing(slideAnim, { toValue: 0, duration: 200, easing: Easing.out(Easing.ease), useNativeDriver: true }).start()
-    },
-  })).current
+  // 손으로 넘긴 게 아니라 달을 바로 바꿨으면(년/월 선택 등) 애니메이션 없이 그 위치로 옮긴다
+  useLayoutEffect(() => {
+    if (slideTarget.current === monthIndex) return
+    slideTarget.current = monthIndex
+    sliding.current = false
+    target.value = monthIndex
+    slide.value = slideX(monthIndex)
+    flushAfterSlide()
+  }, [monthIndex])
 
   return (
     <View style={[styles.container, { paddingTop: insets.top, backgroundColor: bg }]}>
@@ -391,7 +285,8 @@ export default function CalendarScreen() {
           if (h > 0) setCalHeight(h)
         }}
       >
-      <View style={styles.calWrap} {...panResponder.panHandlers}>
+      <GestureDetector gesture={pan}>
+      <View style={styles.calWrap} collapsable={false}>
         {/* 월 + 캘린더 전환 */}
         <View style={styles.header}>
           <TouchableOpacity
@@ -429,115 +324,34 @@ export default function CalendarScreen() {
         {/* 날짜 그리드만 슬라이드 - 이전/현재/다음 달을 나란히 */}
         <Animated.View
           onLayout={(e: LayoutChangeEvent) => setGridTop(e.nativeEvent.layout.y)}
-          style={[styles.slideWrap, { transform: [{ translateX: slideAnim }] }]}
-          shouldRasterizeIOS
-          renderToHardwareTextureAndroid
+          style={[{ height: numWeeks * dayH }, slideStyle]}
         >
-
-          {calHeight > 0 && (
-            <React.Fragment>
-              {/* 이전 달 그리드 */}
-              <View style={[styles.adjGridPrev, { height: prevNumWeeks * dayH }]} shouldRasterizeIOS renderToHardwareTextureAndroid>
-                {Array.from({ length: prevNumWeeks }, (_, wi) => (
-                  <View key={wi} style={[styles.weekRow, { height: dayH }]}>
-                    {prevDays.slice(wi * 7, wi * 7 + 7).map((day, di) => {
-                      const isToday = !day.otherMonth && day.dateString === today
-                      return (
-                        <View key={di} style={styles.dayCell}>
-                          <View style={[styles.dayCircle, isToday && { backgroundColor: deep }]}>
-                            <Text style={[styles.dayNum, { color: isToday ? '#fff' : day.otherMonth ? OTHER_MONTH : di === 0 ? sunday : COLORS.ink }]}>{day.day}</Text>
-                          </View>
-                        </View>
-                      )
-                    })}
-                  </View>
-                ))}
-              </View>
-
-              {/* 현재 달 그리드 */}
-              <View style={styles.gridWrap}>
-                {Array.from({ length: numWeeks }, (_, wi) => (
-                  <View key={wi} style={[styles.weekRow, { height: dayH }]}>
-                    {days.slice(wi * 7, wi * 7 + 7).map((day, di) => {
-                      const isToday = !day.otherMonth && day.dateString === today
-                      const img = !day.otherMonth ? shownImages[day.dateString] : undefined
-                      const photoPending = !img && !day.otherMonth && !!imagesByDate[day.dateString]
-                      const milestone = !day.otherMonth ? milestonesByDate[day.dateString] : undefined
-                      const labels = day.otherMonth ? [] : [...(milestone ? [milestone] : []), ...(titlesByDate[day.dateString] ?? [])]
-                      return (
-                        <TouchableOpacity
-                          key={di}
-                          style={styles.dayCell}
-                          onPress={() => !day.otherMonth && handleDayPress(day.dateString)}
-                          disabled={day.otherMonth}
-                          activeOpacity={0.75}
-                          accessibilityLabel={day.otherMonth ? undefined : [`${currentMonth.month}월 ${day.day}일`, ...labels].join(', ')}
-                        >
-                          {/* 사진을 받는 동안: 사진 자리가 왼쪽 위부터 물결처럼 은은하게 숨 쉰다 */}
-                          {photoPending && <SkeletonBlock style={styles.dayPhoto} delay={(wi + di) * 80} />}
-                          {/* 사진이 있는 날: 칸을 가득 채우고 날짜를 위에 얹음 (작은 썸네일 먼저 → 선명한 사진) */}
-                          {img ? (
-                            <Reanimated.View entering={FadeIn.duration(350)} style={[styles.dayPhoto, isToday && { borderWidth: 2, borderColor: deep }]}>
-                              <Image
-                                source={{ uri: img.url }}
-                                placeholder={img.thumb ? { uri: img.thumb } : undefined}
-                                placeholderContentFit="cover"
-                                style={StyleSheet.absoluteFill}
-                                contentFit="cover"
-                                cachePolicy="memory-disk"
-                              />
-                              <View style={styles.dayPhotoDim} />
-                              <Text style={styles.dayNumOnPhoto}>{day.day}</Text>
-                              {milestone && (
-                                <View style={styles.milestonePill}>
-                                  <Text style={[styles.milestoneText, { color: deep }]} numberOfLines={1}>{milestone}</Text>
-                                </View>
-                              )}
-                            </Reanimated.View>
-                          ) : (
-                            <>
-                              <View style={[styles.dayCircle, isToday && { backgroundColor: deep }]}>
-                                <Text style={[styles.dayNum, { color: isToday ? '#fff' : day.otherMonth ? OTHER_MONTH : di === 0 ? sunday : COLORS.ink }]}>{day.day}</Text>
-                              </View>
-                              {labels.length > 0 && !photoPending && (
-                                <View style={[styles.eventLabel, { backgroundColor: soft }]}>
-                                  <Text style={[styles.eventLabelText, styles.eventLabelTitle, { color: deep }]} numberOfLines={1} ellipsizeMode="clip">{labels[0]}</Text>
-                                  {labels.length > 1 && <Text style={[styles.eventLabelText, { color: deep }]}>+{labels.length - 1}</Text>}
-                                </View>
-                              )}
-                            </>
-                          )}
-                        </TouchableOpacity>
-                      )
-                    })}
-                  </View>
-                ))}
-              </View>
-
-              {/* 다음 달 그리드 */}
-              <View style={[styles.adjGridNext, { height: nextNumWeeks * dayH }]} shouldRasterizeIOS renderToHardwareTextureAndroid>
-                {Array.from({ length: nextNumWeeks }, (_, wi) => (
-                  <View key={wi} style={[styles.weekRow, { height: dayH }]}>
-                    {nextDays.slice(wi * 7, wi * 7 + 7).map((day, di) => {
-                      const isToday = !day.otherMonth && day.dateString === today
-                      return (
-                        <View key={di} style={styles.dayCell}>
-                          <View style={[styles.dayCircle, isToday && { backgroundColor: deep }]}>
-                            <Text style={[styles.dayNum, { color: isToday ? '#fff' : day.otherMonth ? OTHER_MONTH : di === 0 ? sunday : COLORS.ink }]}>{day.day}</Text>
-                          </View>
-                        </View>
-                      )
-                    })}
-                  </View>
-                ))}
-              </View>
-            </React.Fragment>
-          )}
-
+          {calHeight > 0 && [monthIndex - 1, monthIndex, monthIndex + 1].map(index => (
+            <View
+              key={index}
+              style={[styles.month, { left: -slideX(index) }]}
+              accessibilityElementsHidden={index !== monthIndex}
+              importantForAccessibility={index === monthIndex ? 'auto' : 'no-hide-descendants'}
+            >
+              {index !== monthIndex ? (
+                <MonthNumbers {...fromIndex(index)} themeKey={themeKey} tab={tab} today={today} dayH={dayH} />
+              ) : <MonthGrid
+                {...fromIndex(index)}
+                monthEvents={monthEvents}
+                tab={tab}
+                userId={user?.id}
+                anniversary={couple?.anniversary}
+                themeKey={themeKey}
+                today={today}
+                dayH={dayH}
+                onPressDay={handleDayPress}
+              />}
+            </View>
+          ))}
         </Animated.View>
 
-        {/* 로딩 스피너 - 날짜 그리드 정중앙 */}
-        {loading && (
+        {/* 로딩 스피너 - 날짜 그리드 정중앙 (받아둔 달을 뒤에서 새로 고칠 때는 안 보임) */}
+        {fetching && !monthEvents && (
           <View style={[styles.loadingSpinnerWrap, {
             top: gridTop + DAY_CELL_PAD_TOP,
             height: numWeeks * dayH - DAY_CELL_PAD_TOP,
@@ -546,29 +360,7 @@ export default function CalendarScreen() {
           </View>
         )}
       </View>
-
-        {/* 다가오는 일정 */}
-        <View style={styles.upcoming}>
-          <Text style={styles.upcomingHead}>다가오는 일정</Text>
-          {upcoming.length === 0 && <Text style={styles.upcomingEmpty}>아직 잡힌 일정이 없어요</Text>}
-          {upcoming.map((item, i) => {
-            const day = parseDay(item.date)
-            const sameMonth = item.date.slice(0, 7) === today.slice(0, 7)
-            return (
-              <TouchableOpacity key={item.key} style={[styles.upcomingRow, i > 0 && styles.upcomingLine]} onPress={() => handleUpcomingPress(item)} activeOpacity={0.7}>
-                <View style={styles.upcomingDate}>
-                  <Text style={[styles.upcomingDay, { color: deep }]}>{day.getDate()}</Text>
-                  <Text style={styles.upcomingSub}>{sameMonth ? WEEKDAYS[day.getDay()] : `${day.getMonth() + 1}월`}</Text>
-                </View>
-                <View style={styles.flex1}>
-                  <Text style={styles.upcomingTitle} numberOfLines={1}>{item.title}</Text>
-                  <Text style={styles.upcomingSub}>{daysLeftText(differenceInCalendarDays(day, parseDay(today)))}</Text>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color={COLORS.faint} />
-              </TouchableOpacity>
-            )
-          })}
-        </View>
+      </GestureDetector>
       </ScrollView>
 
       {/* 상대 캘린더는 보기 전용이라 입력창이 없다 */}
@@ -576,17 +368,29 @@ export default function CalendarScreen() {
         <QuickBar
           placeholder={tab === 'us' ? '함께할 일정을 적어보세요' : '새 일정을 적어보세요'}
           color={primary}
-          chip={{ label: '오늘', soft, deep }}
-          onPress={() => setCompose({ pickDate: false })}
-          onPressChip={() => setCompose({ pickDate: true })}
+          onPress={() => setComposing(true)}
         />
       )}
       <EventComposeSheet
-        visible={!!compose}
+        visible={composing}
         owner={tab === 'me' ? 'me' : 'us'}
-        pickDateFirst={compose?.pickDate}
-        onClose={() => setCompose(null)}
+        onClose={() => setComposing(false)}
         onSaved={handleSaved}
+      />
+
+      <PersonalDaySheet
+        visible={daySheet.visible}
+        date={daySheet.date || today}
+        events={events.filter(e => e.event_date === daySheet.date)}
+        colors={colors[tab]}
+        readOnly={tab === 'partner'}
+        onClose={closeDaySheet}
+        onChanged={handleSaved}
+        onOpenDetail={e => {
+          closeDaySheet()
+          goingToEvent.current = true
+          router.push(`/event/${e.id}` as any)
+        }}
       />
 
       {/* ── 년/월 선택 모달 ── */}
@@ -650,44 +454,10 @@ const styles = StyleSheet.create({
   ddayNext: { fontFamily: FONTS.medium, fontSize: 15, color: COLORS.sub },
 
   // ── 달력 ──
-  slideWrap: {},
-  gridWrap: {},
-  adjGridPrev: { position: 'absolute', top: 0, right: '100%', width: '100%' },
-  adjGridNext: { position: 'absolute', top: 0, left: '100%', width: '100%' },
+  month: { position: 'absolute', top: 0, width: SLIDE_W },
   loadingSpinnerWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center', justifyContent: 'center' },
   weekdayRow: { height: 28, flexDirection: 'row', alignItems: 'center' },
   weekdayText: { flex: 1, textAlign: 'center', fontFamily: FONTS.semi, fontSize: 12, color: COLORS.sub },
-  weekRow: { flexDirection: 'row' },
-  dayCell: { flex: 1, alignItems: 'center', paddingTop: DAY_CELL_PAD_TOP, paddingHorizontal: 1, overflow: 'hidden' },
-  dayCircle: { width: DAY_NUM_H, height: DAY_NUM_H, borderRadius: DAY_NUM_H / 2, alignItems: 'center', justifyContent: 'center' },
-  dayNum: { fontFamily: FONTS.semi, fontSize: 16 },
-  eventLabel: { flexDirection: 'row', gap: 2, maxWidth: '100%', borderRadius: 6, paddingHorizontal: 5, paddingVertical: 2, marginTop: 1 },
-  eventLabelTitle: { flexShrink: 1 },
-  eventLabelText: { fontFamily: FONTS.semi, fontSize: 11 },
-  dayPhoto: {
-    position: 'absolute', top: 2, bottom: 2, left: 2, right: 2,
-    borderRadius: 12, overflow: 'hidden', backgroundColor: '#F3ECEF',
-  },
-  // 밝은 사진 위에서도 날짜가 읽히도록 살짝 어둡게
-  dayPhotoDim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.18)' },
-  dayNumOnPhoto: {
-    position: 'absolute', top: 5, left: 7, fontFamily: FONTS.bold, fontSize: 15, color: '#fff',
-    textShadowColor: 'rgba(0,0,0,0.5)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4,
-  },
-  milestonePill: { position: 'absolute', left: 4, bottom: 4, borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1, backgroundColor: '#fff' },
-  milestoneText: { fontFamily: FONTS.bold, fontSize: 11 },
-
-  // ── 다가오는 일정 ──
-  upcoming: { paddingHorizontal: 20, paddingTop: 14 },
-  upcomingHead: { fontFamily: FONTS.bold, fontSize: 15, color: COLORS.ink, marginBottom: 2 },
-  upcomingEmpty: { fontFamily: FONTS.medium, fontSize: 15, color: COLORS.sub, paddingVertical: 14 },
-  upcomingRow: { height: 53, flexDirection: 'row', alignItems: 'center', gap: 14 },
-  upcomingLine: { borderTopWidth: 1, borderTopColor: COLORS.line },
-  upcomingDate: { width: 34, alignItems: 'center' },
-  upcomingDay: { fontFamily: FONTS.bold, fontSize: 19 },
-  upcomingTitle: { fontFamily: FONTS.semi, fontSize: 16, color: COLORS.ink },
-  upcomingSub: { fontFamily: FONTS.medium, fontSize: 13, color: COLORS.sub, marginTop: 1 },
-
   // ── 년/월 선택 모달 ──
   navBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   monthPickerOverlay: { flex: 1, backgroundColor: 'rgba(61,44,59,0.38)', justifyContent: 'center', alignItems: 'center' },

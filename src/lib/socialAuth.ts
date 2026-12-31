@@ -28,17 +28,16 @@ export type SocialProvider = 'apple' | 'kakao' | 'custom:naver' | 'google'
 export const SOCIAL_PROVIDERS: {
   id: SocialProvider
   name: string
-  mark: string
   bg: string
   fg: string
   border?: string
 }[] = [
   ...(Platform.OS === 'ios'
-    ? [{ id: 'apple' as const, name: 'Apple', mark: '', bg: '#000000', fg: '#FFFFFF' }]
+    ? [{ id: 'apple' as const, name: 'Apple', bg: '#000000', fg: '#FFFFFF' }]
     : []),
-  { id: 'kakao', name: '카카오', mark: '●', bg: '#FEE500', fg: '#191919' },
-  { id: 'custom:naver', name: '네이버', mark: 'N', bg: '#03C75A', fg: '#FFFFFF' },
-  { id: 'google', name: '구글', mark: 'G', bg: '#FFFFFF', fg: '#333333', border: '#DADCE0' },
+  { id: 'kakao', name: '카카오', bg: '#FEE500', fg: '#191919' },
+  { id: 'custom:naver', name: '네이버', bg: '#03C75A', fg: '#FFFFFF' },
+  { id: 'google', name: '구글', bg: '#FFFFFF', fg: '#333333', border: '#DADCE0' },
 ]
 
 // identity.provider 값('kakao', 'custom:naver', 'google', 'email') → 화면 표시 이름

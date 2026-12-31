@@ -28,5 +28,3 @@ export function nextMilestone(anniversary: string | null | undefined, today = ne
     ? { label: `${year}주년`, date: format(yearly(year), 'yyyy-MM-dd'), daysLeft: toYear }
     : { label: `${n}일`, date: format(hundredth, 'yyyy-MM-dd'), daysLeft: toHundred }
 }
-
-export const daysLeftText = (n: number) => (n === 0 ? '오늘이에요' : n === 1 ? '내일이에요' : `${n}일 남았어요`)

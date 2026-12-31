@@ -215,52 +215,47 @@ const sortEventMedia = <T extends { media?: EventMedia[] }>(event: T): T => ({
     : event.media,
 })
 
+// 한 달치 일정에 매년 반복 기념일을 그 해 날짜로 바꿔 넣는다
+function mergeMonth({ year, month }: { year: number; month: number }, data: CalendarEvent[], recurring: CalendarEvent[]): CalendarEvent[] {
+  // 같은 월·다른 연도인 것만 현재 연도로 remapping해서 머지
+  // (같은 날 상대의 개인 일정이 있다고 우리 기념일이 가려지지 않게 캘린더별로 비교)
+  const dayKey = (date: string, ownerId?: string | null) => `${date}|${ownerId ?? ''}`
+  const existingDates = new Set(data.map(e => dayKey(e.event_date, e.owner_id)))
+  const virtualEvents = recurring
+    .filter(e => {
+      const parts = e.event_date.split('-')
+      return parseInt(parts[0]) !== year && parseInt(parts[1]) === month
+    })
+    .map(e => {
+      const remapped = `${year}${e.event_date.slice(4)}`
+      const d = new Date(remapped)
+      if (isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== remapped) return null
+      if (existingDates.has(dayKey(remapped, e.owner_id))) return null
+      return { ...e, event_date: remapped }
+    })
+    .filter((e): e is CalendarEvent => e !== null)
+
+  return [...data, ...virtualEvents]
+    .map(sortEventMedia)
+    .sort((a, b) => a.event_date.localeCompare(b.event_date))
+}
+
 export const calendarApi = {
   // 월별 일정 조회
   getByMonth: async (coupleId: string, year: number, month: number): Promise<CalendarEvent[]> => {
-    const mm = String(month).padStart(2, '0')
-    const start = `${year}-${mm}-01`
-    const lastDay = new Date(year, month, 0).getDate()
-    const end = `${year}-${mm}-${String(lastDay).padStart(2, '0')}`
-
-    // 현재 월 일정
-    const { data, error } = await supabase
-      .from('calendar_events')
-      .select('*, media:event_media(*)')
-      .eq('couple_id', coupleId)
-      .gte('event_date', start)
-      .lte('event_date', end)
-      .order('event_date', { ascending: true })
-    if (error) throw error
-
-    // 매년 반복 기념일 전체 조회 후 클라이언트에서 월 필터 (LIKE는 date 타입에 불안정)
-    const { data: recurring } = await supabase
-      .from('calendar_events')
-      .select('*, media:event_media(*)')
-      .eq('couple_id', coupleId)
-      .eq('is_recurring', true)
-
-    // 같은 월·다른 연도인 것만 현재 연도로 remapping해서 머지
-    // (같은 날 상대의 개인 일정이 있다고 우리 기념일이 가려지지 않게 캘린더별로 비교)
-    const dayKey = (date: string, ownerId?: string | null) => `${date}|${ownerId ?? ''}`
-    const existingDates = new Set((data ?? []).map(e => dayKey(e.event_date, e.owner_id)))
-    const virtualEvents = (recurring ?? [])
-      .filter(e => {
-        const parts = e.event_date.split('-')
-        return parseInt(parts[0]) !== year && parseInt(parts[1]) === month
-      })
-      .map(e => {
-        const remapped = `${year}${e.event_date.slice(4)}`
-        const d = new Date(remapped)
-        if (isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== remapped) return null
-        if (existingDates.has(dayKey(remapped, e.owner_id))) return null
-        return { ...e, event_date: remapped }
-      })
-      .filter((e): e is CalendarEvent => e !== null)
-
-    return [...(data ?? []), ...virtualEvents]
-      .map(sortEventMedia)
-      .sort((a, b) => a.event_date.localeCompare(b.event_date))
+    const prefix = `${year}-${String(month).padStart(2, '0')}`
+    const query = () => supabase.from('calendar_events').select('*, media:event_media(*)').eq('couple_id', coupleId)
+    // 매년 반복 기념일은 전체를 받아서 앱에서 월을 고른다 (LIKE는 date 타입에 불안정)
+    const [inMonth, recurring] = await Promise.all([
+      query()
+        .gte('event_date', `${prefix}-01`)
+        .lte('event_date', `${prefix}-${new Date(year, month, 0).getDate()}`)
+        .order('event_date', { ascending: true }),
+      query().eq('is_recurring', true),
+    ])
+    if (inMonth.error) throw inMonth.error
+    if (recurring.error) throw recurring.error
+    return mergeMonth({ year, month }, inMonth.data as CalendarEvent[], recurring.data as CalendarEvent[])
   },
 
   // 특정 날짜의 일정 (매년 반복 기념일 포함), 최근에 등록한 순
@@ -290,30 +285,6 @@ export const calendarApi = {
       .single()
     if (error) throw error
     return sortEventMedia(data)
-  },
-
-  // 오늘부터의 일정 (가까운 순). 매년 반복 기념일은 다음에 돌아오는 날짜로 바꿔서 넣는다
-  getUpcoming: async (coupleId: string, today: string): Promise<CalendarEvent[]> => {
-    const query = () => supabase.from('calendar_events').select('*').eq('couple_id', coupleId)
-    const [coming, recurring] = await Promise.all([
-      query().gte('event_date', today).order('event_date', { ascending: true }).limit(100),
-      query().eq('is_recurring', true).lt('event_date', today),
-    ])
-    if (coming.error) throw coming.error
-    if (recurring.error) throw recurring.error
-    const thisYear = Number(today.slice(0, 4))
-    const isRealDate = (date: string) => {
-      const [y, m, d] = date.split('-').map(Number)
-      return new Date(y, m - 1, d).getDate() === d // 2월 29일은 없는 해가 있다
-    }
-    const next = (recurring.data as CalendarEvent[]).flatMap(e => {
-      for (let year = thisYear; year <= thisYear + 8; year++) {
-        const date = `${year}${e.event_date.slice(4)}`
-        if (date >= today && isRealDate(date)) return [{ ...e, event_date: date }]
-      }
-      return []
-    })
-    return [...(coming.data as CalendarEvent[]), ...next].sort((a, b) => a.event_date.localeCompare(b.event_date))
   },
 
   // 지역이 설정된 모든 일정 조회 (지도용, 최근 날짜 순)

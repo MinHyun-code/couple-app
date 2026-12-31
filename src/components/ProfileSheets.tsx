@@ -39,7 +39,7 @@ export function NicknameSheet({ visible, value, fallback, onClose }: {
   }
 
   return (
-    <BottomSheet visible={visible} onClose={onClose}>
+    <BottomSheet visible={visible} withKeyboard onClose={onClose}>
       <SheetHeader title="상대 별칭" action="저장" color={deep} busy={saving} onAction={save} />
       <TextInput
         style={styles.name}
