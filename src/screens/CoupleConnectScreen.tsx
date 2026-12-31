@@ -6,6 +6,7 @@ import {
 import { useRouter } from 'expo-router'
 import { coupleApi } from '../lib/api'
 import { supabase } from '../lib/supabase'
+import { confirmSignOut, confirmTwice, deleteAccount, showDeleted } from '../lib/accountActions'
 import { useAuthStore, useCoupleStore } from '../store'
 import { FONT_HEADING } from '../theme'
 
@@ -64,6 +65,15 @@ export default function CoupleConnectScreen() {
     } finally {
       setLoading(false)
     }
+  }
+
+  const handleDeleteAccount = async () => {
+    setLoading(true)
+    const deleted = await deleteAccount()
+    setLoading(false)
+    if (!deleted) return
+    router.replace('/login')
+    showDeleted()
   }
 
   const handleTestMode = async () => {
@@ -139,6 +149,25 @@ export default function CoupleConnectScreen() {
       {__DEV__ && <TouchableOpacity style={styles.testBtn} onPress={handleTestMode} disabled={loading}>
         <Text style={styles.testBtnText}>🧪 혼자 테스트하기 (연동 건너뛰기)</Text>
       </TouchableOpacity>}
+
+      {/* 연결 전에는 설정 화면에 갈 수 없으므로 여기에도 둔다 */}
+      <View style={styles.account}>
+        <TouchableOpacity
+          style={styles.accountBtn} disabled={loading} accessibilityRole="button"
+          onPress={() => confirmSignOut(() => router.replace('/login'))}
+        >
+          <Text style={styles.accountText}>로그아웃</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.accountBtn} disabled={loading} accessibilityRole="button"
+          onPress={() => confirmTwice(
+            '계정 삭제', '계정과 저장된 정보가 모두 영구 삭제돼요. 삭제한 데이터는 되돌릴 수 없어요.',
+            '정말 삭제할까요?', '계정 삭제', handleDeleteAccount,
+          )}
+        >
+          <Text style={styles.accountText}>계정 삭제</Text>
+        </TouchableOpacity>
+      </View>
     </View>
   )
 }
@@ -174,5 +203,8 @@ const styles = StyleSheet.create({
     marginTop: 32, paddingVertical: 14, borderRadius: 12,
     borderWidth: 1.5, borderColor: '#ddd', alignItems: 'center'
   },
+  account: { flexDirection: 'row', justifyContent: 'center', gap: 8, marginTop: 28 },
+  accountBtn: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 14 },
+  accountText: { fontFamily: FONT_HEADING, fontSize: 15, color: '#777', textDecorationLine: 'underline' },
   testBtnText: { fontFamily: FONT_HEADING, color: '#aaa', fontSize: 14 },
 })

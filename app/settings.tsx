@@ -8,9 +8,8 @@ import {
   SOCIAL_PROVIDERS, getIdentities, linkSocial, providerLabel, unlinkSocial,
   type SocialProvider,
 } from '../src/lib/socialAuth'
-import { authApi } from '../src/lib/api'
-import { syncWidgetData } from '../src/lib/widgetSync'
-import { clearChatBackground, setLeavingCouple, useAuthStore, useCoupleStore, useThemeStore } from '../src/store'
+import { confirmSignOut, confirmTwice, deleteAccount, showDeleted } from '../src/lib/accountActions'
+import { useCoupleStore, useThemeStore } from '../src/store'
 import type { MenuSettings } from '../src/types'
 import { COLORS, FONTS, THEMES } from '../src/theme'
 
@@ -27,7 +26,6 @@ export default function SettingsScreen() {
   const router = useRouter()
   const insets = useSafeAreaInsets()
   const { deep, bg } = THEMES[useThemeStore(s => s.themeKey)]
-  const { user, signOut } = useAuthStore()
   const { couple, updateMenuSettings } = useCoupleStore()
   const [savingMenu, setSavingMenu] = useState<string | null>(null)
   const [identities, setIdentities] = useState<UserIdentity[] | null>(null)
@@ -91,34 +89,6 @@ export default function SettingsScreen() {
   }
 
   // ── 계정 ──
-  const confirmSignOut = () =>
-    Alert.alert('로그아웃할까요?', undefined, [
-      { text: '취소', style: 'cancel' },
-      {
-        text: '로그아웃', style: 'destructive', onPress: async () => {
-          try {
-            await signOut()
-            router.replace('/login')
-          } catch (e: any) {
-            Alert.alert('로그아웃하지 못했어요', e.message)
-          }
-        },
-      },
-    ])
-
-  // 되돌릴 수 없는 일은 두 번 확인한다
-  const confirmTwice = (title: string, message: string, again: string, action: string, run: () => void) =>
-    Alert.alert(title, message, [
-      { text: '취소', style: 'cancel' },
-      {
-        text: '계속', style: 'destructive', onPress: () =>
-          Alert.alert(again, '이 작업은 되돌릴 수 없어요.', [
-            { text: '취소', style: 'cancel' },
-            { text: action, style: 'destructive', onPress: run },
-          ]),
-      },
-    ])
-
   // 성공하면 app/_layout.tsx가 커플 연결 화면으로 보낸다
   const disconnect = async () => {
     setLeaving('couple')
@@ -131,25 +101,13 @@ export default function SettingsScreen() {
     }
   }
 
-  // 계정 삭제 (App Store 심사 5.1.1(v)) — 서버에서 전부 지운다
-  const deleteAccount = async () => {
-    const userId = user?.id
+  const removeAccount = async () => {
     setLeaving('account')
-    setLeavingCouple(true)
-    try {
-      await authApi.deleteAccount()
-      if (userId) await clearChatBackground(userId)
-      useCoupleStore.getState().reset()
-      useAuthStore.setState({ user: null, isAuthenticated: false })
-      await syncWidgetData(null).catch(() => {})
-      router.replace('/login')
-      Alert.alert('계정 삭제 완료', '그동안 오리로그를 이용해주셔서 고마워요.')
-    } catch (e: any) {
-      Alert.alert('삭제하지 못했어요', e.message)
-    } finally {
-      setLeavingCouple(false)
-      setLeaving(null)
-    }
+    const deleted = await deleteAccount()
+    setLeaving(null)
+    if (!deleted) return
+    router.replace('/login')
+    showDeleted()
   }
 
   const canUnlink = (identities?.length ?? 0) > 1
@@ -211,7 +169,7 @@ export default function SettingsScreen() {
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>계정</Text>
-          <TouchableOpacity style={styles.row} onPress={confirmSignOut} disabled={!!leaving}>
+          <TouchableOpacity style={styles.row} onPress={() => confirmSignOut(() => router.replace('/login'))} disabled={!!leaving}>
             <Text style={styles.rowText}>로그아웃</Text>
           </TouchableOpacity>
           {couple && (
@@ -227,7 +185,7 @@ export default function SettingsScreen() {
           <TouchableOpacity
             style={styles.row}
             disabled={!!leaving}
-            onPress={() => confirmTwice('계정 삭제', `계정을 삭제하면 커플 연결이 끊기고, ${LOST_DATA}`, '정말 삭제할까요?', '계정 삭제', deleteAccount)}
+            onPress={() => confirmTwice('계정 삭제', `계정을 삭제하면 커플 연결이 끊기고, ${LOST_DATA}`, '정말 삭제할까요?', '계정 삭제', removeAccount)}
           >
             <Text style={[styles.rowText, styles.danger]}>계정 삭제</Text>
             {leaving === 'account' ? <ActivityIndicator color={COLORS.sub} /> : <Ionicons name="chevron-forward" size={18} color={COLORS.faint} />}

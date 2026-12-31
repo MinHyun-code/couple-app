@@ -25,6 +25,12 @@ WebBrowser.maybeCompleteAuthSession()
 
 export type SocialProvider = 'apple' | 'kakao' | 'custom:naver' | 'google'
 
+// 네이버는 Supabase에 custom:naver 제공자를 등록하고 naver-userinfo 함수를 배포한 뒤 true로 바꾼다.
+// 그 전에는 눌러도 로그인되지 않으므로 버튼을 숨긴다
+const NAVER_READY = false
+// 구글도 Supabase > Authentication > Providers에서 켠 뒤 true로 바꾼다
+const GOOGLE_READY = false
+
 export const SOCIAL_PROVIDERS: {
   id: SocialProvider
   name: string
@@ -36,8 +42,8 @@ export const SOCIAL_PROVIDERS: {
     ? [{ id: 'apple' as const, name: 'Apple', bg: '#000000', fg: '#FFFFFF' }]
     : []),
   { id: 'kakao', name: '카카오', bg: '#FEE500', fg: '#191919' },
-  { id: 'custom:naver', name: '네이버', bg: '#03C75A', fg: '#FFFFFF' },
-  { id: 'google', name: '구글', bg: '#FFFFFF', fg: '#333333', border: '#DADCE0' },
+  ...(NAVER_READY ? [{ id: 'custom:naver' as const, name: '네이버', bg: '#03C75A', fg: '#FFFFFF' }] : []),
+  ...(GOOGLE_READY ? [{ id: 'google' as const, name: '구글', bg: '#FFFFFF', fg: '#333333', border: '#DADCE0' }] : []),
 ]
 
 // identity.provider 값('kakao', 'custom:naver', 'google', 'email') → 화면 표시 이름
