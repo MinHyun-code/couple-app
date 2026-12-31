@@ -16,7 +16,7 @@ export const REEL_PAGE_JS = `
 (function () {
   if (window.__reel) return;
   var want = { active: false, sound: false };
-  var video = null, userPaused = false, last = '', startedAt = Date.now(), asPage = false, touched = false;
+  var video = null, videoBox = null, userPaused = false, last = '', startedAt = Date.now(), asPage = false;
   var isReel = /\\/reels?\\//.test(location.pathname); // 릴스는 항상 영상 하나
 
   function send(m) {
@@ -34,7 +34,8 @@ export const REEL_PAGE_JS = `
     'contain:none!important;will-change:auto!important;clip-path:none!important;opacity:1!important}' +
     'html.reel-only video[data-reel]{visibility:visible!important;position:fixed!important;top:0!important;left:0!important;' +
     'width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;' +
-    'transform:none!important;opacity:1!important;object-fit:contain!important;z-index:2147483647!important}';
+    'transform:none!important;opacity:1!important;object-fit:contain!important;z-index:2147483647!important}' +
+    'html.reel-only video[data-reel="fill"]{object-fit:cover!important}';
   document.head.appendChild(style);
 
   // 아래쪽 추천 영상 말고, 페이지에서 가장 위에 있는 영상을 고른다
@@ -48,11 +49,22 @@ export const REEL_PAGE_JS = `
     return best;
   }
 
-  // 좌우로 넘기는 게시물인지: 다음 버튼이 있거나, 영상을 감싼 칸의 내용이 칸보다 훨씬 넓다
+  // 영상과 높이가 비슷한 칸 중 가장 바깥 칸. 페이지 다른 곳의 버튼을 게시물의 것으로 착각하지 않게 이 안만 본다
+  function boxOf(v) {
+    var h = v.getBoundingClientRect().height, box = v;
+    for (var p = v.parentElement; p && p !== document.body && p.getBoundingClientRect().height <= h * 1.3; p = p.parentElement) box = p;
+    return box;
+  }
+
+  // 좌우로 넘기는 게시물인지: 영상 칸 안에 다음 버튼이 있거나, 내용이 칸보다 훨씬 넓다
+  var NEXT = '[aria-label="Next"],[aria-label="다음"]';
   function carousel(v) {
     if (isReel) return false;
-    if (document.querySelector('[aria-label="Next"],[aria-label="다음"]')) return true;
-    for (var p = v && v.parentElement; p && p !== document.body; p = p.parentElement) {
+    if (!v) return !!document.querySelector(NEXT);
+    var box = v === video ? videoBox : boxOf(v);
+    if (box.querySelector(NEXT)) return true;
+    for (var p = v; p !== box && p.parentElement;) {
+      p = p.parentElement;
       if (p.clientWidth > 80 && p.scrollWidth > p.clientWidth * 1.4) return true;
     }
     return false;
@@ -66,6 +78,7 @@ export const REEL_PAGE_JS = `
   }
 
   function take(v) {
+    videoBox = boxOf(v); // 꽉 채우기 전 크기로 정해둔다
     video = v;
     document.querySelectorAll('[data-reel],[data-reel-parent]').forEach(function (el) {
       el.removeAttribute('data-reel'); el.removeAttribute('data-reel-parent');
@@ -76,6 +89,13 @@ export const REEL_PAGE_JS = `
     for (var p = v.parentElement; p && p !== document.body; p = p.parentElement) p.setAttribute('data-reel-parent', '');
     document.documentElement.classList.add('reel-only');
     ['play', 'pause', 'volumechange'].forEach(function (n) { v.addEventListener(n, report); });
+  }
+
+  // 세로로 긴 영상은 화면을 꽉 채운다(양옆이 조금 잘림). 정사각형·가로 영상은 많이 잘리므로 전체를 보여준다
+  function fit() {
+    if (!video.videoWidth) return;
+    var fill = video.videoHeight / video.videoWidth > 1.6 ? 'fill' : '';
+    if (video.getAttribute('data-reel') !== fill) video.setAttribute('data-reel', fill);
   }
 
   function report() {
@@ -104,16 +124,13 @@ export const REEL_PAGE_JS = `
     var v = video || find();
     if (carousel(v)) { if (video || !asPage) showPage(); }
     else if (!video) {
-      // 이미 페이지를 만지고 있으면 뒤늦게 영상이 나와도 화면을 바꾸지 않는다
-      if (v && !(asPage && touched)) { take(v); asPage = false; }
+      if (v) { take(v); asPage = false; }
       else if (!asPage && Date.now() - startedAt > (isReel ? ${FIND_TIMEOUT_MS} : ${POST_FIND_TIMEOUT_MS})) showPage();
     }
-    if (video) { apply(); report(); }
+    if (video) { fit(); apply(); report(); }
     // 페이지 그대로일 때도 다른 영상으로 넘어가면 멈춘다
     else if (!want.active) document.querySelectorAll('video').forEach(function (el) { if (!el.paused) el.pause(); });
   }
-
-  window.addEventListener('touchstart', function () { if (asPage) touched = true; }, { capture: true, passive: true });
 
   // 영상을 누르면: 소리가 꺼져 있으면 켜고, 켜져 있으면 멈추거나 다시 재생
   window.addEventListener('click', function (e) {

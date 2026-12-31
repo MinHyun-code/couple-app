@@ -111,7 +111,7 @@ export default function IdeaSheet({ visible, idea, onClose, onSave }: {
         visible={reelsVisible}
         links={links}
         onClose={() => setReelsVisible(false)}
-        onAdd={(url, note) => setLinks(prev => [...prev, { url, liked: false, memo: note }])}
+        onAdd={url => setLinks(prev => [...prev, { url, liked: false }])}
         onDelete={url => setLinks(prev => prev.filter(l => l.url !== url))}
       />
     </BottomSheet>

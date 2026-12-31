@@ -18,13 +18,12 @@ import { FONTS, THEMES } from '../theme'
 
 const { height: SCREEN_HEIGHT, width: SCREEN_WIDTH } = Dimensions.get('window')
 
-// 릴스는 9:16. 화면 폭에 꽉 채우면 요즘 폰은 아래가 조금 남는데, 그 자리에 제목과 버튼을 둔다.
-// 잘라서 화면을 다 채우면 영상 양옆 자막이 잘리기 때문에 폭에 맞춘다
+// 릴스는 화면 전체를 채우고 버튼을 그 위에 겹친다.
+// 유튜브 쇼츠는 공식 재생기를 자르거나 가리지 않도록 9:16 그대로 두고, 아래 남는 자리에 버튼을 둔다
 const VIDEO_HEIGHT = Math.min(SCREEN_HEIGHT, Math.round((SCREEN_WIDTH * 16) / 9))
 const BELOW_VIDEO = SCREEN_HEIGHT - VIDEO_HEIGHT
 const TOP_BAR = 58
 const INFO_HEIGHT = 84
-const PAGE_BUTTON = 60 // 인스타그램 화면 그대로일 때 아래에 두는 버튼 자리
 
 // /embed/ 위젯은 다른 웹사이트에 박아넣는 카드형 디자인이라 PC스럽게 보인다.
 // 게시물 원본 링크를 모바일 UA로 열고, 그 안의 영상만 크게 보여준다 (src/lib/reelPage.ts)
@@ -40,19 +39,18 @@ const openOriginal = (url: string) => {
 }
 
 type Props = {
-  title: string
   links: InstagramLink[]
   initialIndex: number
   onClose: () => void
   onToggleLike: (url: string) => void
-  onAddLink: (url: string, memo: string | null) => void
+  onAddLink: (url: string) => void
   onDeleteLink: (url: string) => void
 }
 
 // 좌우로 스와이프하면 닫히도록 (세로 스와이프는 릴스 넘기기용이라 건드리지 않음)
 const HORIZONTAL_CLOSE_THRESHOLD = 80
 
-export default function ReelViewerScreen({ title, links, initialIndex, onClose, onToggleLike, onAddLink, onDeleteLink }: Props) {
+export default function ReelViewerScreen({ links, initialIndex, onClose, onToggleLike, onAddLink, onDeleteLink }: Props) {
   const insets = useSafeAreaInsets()
   const [index, setIndex] = useState(initialIndex)
   const [sound, setSound] = useState(false) // 한 번 켜면 다음 릴스도 소리가 나온다
@@ -134,10 +132,6 @@ export default function ReelViewerScreen({ title, links, initialIndex, onClose, 
                 onPage={setPage}
               />
               <View style={[styles.info, { paddingBottom: insets.bottom + Math.max(14, (BELOW_VIDEO - insets.bottom - 48) / 2) }]} pointerEvents="box-none">
-                <View style={styles.infoText} pointerEvents="none">
-                  <Text style={styles.memo} numberOfLines={2}>{item.memo || title}</Text>
-                  {!!item.memo && <Text style={styles.subtitle} numberOfLines={1}>{title}</Text>}
-                </View>
                 <TouchableOpacity style={styles.icon} onPress={() => onToggleLike(item.url)} accessibilityLabel={item.liked ? '좋아요 취소' : '좋아요'}>
                   <Ionicons name={item.liked ? 'heart' : 'heart-outline'} size={28} color={item.liked ? color : '#fff'} />
                 </TouchableOpacity>
@@ -247,11 +241,9 @@ function ReelVideo({ url, mounted, active, sound, onSound, onPage }: {
   const wideHeight = Math.round((SCREEN_WIDTH * 9) / 16)
   const wideTop = Math.round((insets.top + TOP_BAR + SCREEN_HEIGHT - insets.bottom - INFO_HEIGHT - wideHeight) / 2)
 
-  // 인스타그램 화면을 그대로 보여줄 때는 위아래 버튼에 가리지 않게 안쪽에 넣는다
-  const frame = mode === 'page'
-    ? { top: insets.top + TOP_BAR, height: SCREEN_HEIGHT - insets.top - TOP_BAR - insets.bottom - INFO_HEIGHT - PAGE_BUTTON }
-    : wide ? { top: wideTop, height: wideHeight }
-    : { top: 0, height: VIDEO_HEIGHT }
+  // 인스타그램 화면을 그대로 보여줄 때도 영상과 똑같이 꽉 채운다
+  const frame = wide ? { top: wideTop, height: wideHeight }
+    : { top: 0, height: youtube ? VIDEO_HEIGHT : SCREEN_HEIGHT }
 
   return (
     <>
@@ -275,6 +267,7 @@ function ReelVideo({ url, mounted, active, sound, onSound, onPage }: {
           mediaPlaybackRequiresUserAction={false}
           // 위아래로 밀면 언제나 다음 영상으로 넘어간다. 게시물 안의 좌우 넘기기는 이 값과 상관없이 된다
           scrollEnabled={false}
+          contentInsetAdjustmentBehavior="never"
           bounces={false}
           overScrollMode="never"
         />
@@ -285,15 +278,8 @@ function ReelVideo({ url, mounted, active, sound, onSound, onPage }: {
           </View>
         )}
       </View>
-      {mode === 'page' && (
-        <View style={[styles.pageBar, { bottom: insets.bottom + INFO_HEIGHT }]} pointerEvents="box-none">
-          <TouchableOpacity style={styles.solidBtn} onPress={() => openOriginal(url)}>
-            <Text style={styles.btnText}>인스타그램에서 보기</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-      {/* 영상 끝이 뚝 끊겨 보이지 않게 이어준다. 화면이 짧은 폰은 제목이 영상 위에 겹쳐서 더 넓게 어둡게 한다 */}
-      {mode !== 'page' && !wide && <View style={[styles.bottomShade, BELOW_VIDEO > INFO_HEIGHT ? { bottom: BELOW_VIDEO, height: 72 } : { bottom: 0, height: 240 }]} pointerEvents="none" />}
+      {/* 영상 위에 겹친 버튼이 잘 보이게 아래쪽을 어둡게 한다. 쇼츠는 영상 끝만 부드럽게 이어준다 */}
+      {!wide && <View style={[styles.bottomShade, youtube && BELOW_VIDEO > INFO_HEIGHT ? { bottom: BELOW_VIDEO, height: 72 } : styles.buttonShade]} pointerEvents="none" />}
       {mode === 'video' && active && state.muted && !state.paused && (
         // 릴스는 영상 아무 데나 눌러도 소리가 켜지고, 유튜브는 이 버튼을 눌러 켠다
         <Pressable
@@ -336,6 +322,11 @@ const styles = StyleSheet.create({
     backgroundImage: 'linear-gradient(to top, rgba(11,11,13,1), rgba(11,11,13,0))',
   },
 
+  buttonShade: {
+    bottom: 0, height: 150,
+    backgroundImage: 'linear-gradient(to top, rgba(0,0,0,0.55), rgba(0,0,0,0))',
+  },
+
   topBar: {
     position: 'absolute', top: 0, left: 0, right: 0,
     flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20,
@@ -349,14 +340,10 @@ const styles = StyleSheet.create({
 
   info: {
     position: 'absolute', left: 0, right: 0, bottom: 0,
-    flexDirection: 'row', alignItems: 'center', paddingLeft: 20, paddingRight: 10,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', paddingRight: 10,
   },
-  infoText: { flex: 1, minWidth: 0, paddingRight: 8 },
-  memo: { fontFamily: FONTS.bold, color: '#fff', fontSize: 18, lineHeight: 24 },
-  subtitle: { fontFamily: FONTS.medium, color: 'rgba(255,255,255,0.78)', fontSize: 14, marginTop: 2 },
   icon: { width: 46, height: 48, alignItems: 'center', justifyContent: 'center' },
 
-  pageBar: { position: 'absolute', left: 0, right: 0, height: PAGE_BUTTON, alignItems: 'center', justifyContent: 'center' },
   empty: { height: SCREEN_HEIGHT, alignItems: 'center', justifyContent: 'center', gap: 14 },
   emptyText: { fontFamily: FONTS.semi, color: '#B5AEB2', fontSize: 15 },
   solidBtn: { paddingHorizontal: 22, paddingVertical: 12, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.16)' },

@@ -63,7 +63,7 @@ export type CalendarEvent = {
 export type DateStatus = 'wishlist' | 'planned' | 'completed'
 export type DateCategory = 'restaurant' | 'travel' | 'activity' | 'movie' | 'home' | 'other'
 
-export type InstagramLink = { url: string; liked: boolean; memo?: string | null }
+export type InstagramLink = { url: string; liked: boolean; memo?: string | null } // memo: 예전에 적은 한마디. 이제 화면에 보여주지 않는다
 
 export type DateIdea = {
   id: string

@@ -14,13 +14,12 @@ export default function ReelsSheet({ visible, links, onClose, onAdd, onDelete, o
   visible: boolean
   links: InstagramLink[]
   onClose: () => void
-  onAdd: (url: string, memo: string | null) => void
+  onAdd: (url: string) => void
   onDelete: (url: string) => void
   onOpen?: (index: number) => void // 있으면 목록을 눌러 영상을 볼 수 있다
 }) {
   const { color, soft, deep } = THEMES[useThemeStore(s => s.themeKey)]
   const [url, setUrl] = useState('')
-  const [memo, setMemo] = useState('')
 
   const paste = async () => {
     const text = await Clipboard.getStringAsync().catch(() => '')
@@ -33,9 +32,8 @@ export default function ReelsSheet({ visible, links, onClose, onAdd, onDelete, o
     const link = parseLink(url)
     if (!link) { Alert.alert('링크를 확인해주세요', '인스타그램 릴스나 유튜브 영상 링크를 넣어주세요.'); return }
     if (links.some(l => l.url === link)) { Alert.alert('이미 담아둔 영상이에요'); return }
-    onAdd(link, memo.trim() || null)
+    onAdd(link)
     setUrl('')
-    setMemo('')
   }
 
   const confirmDelete = (link: InstagramLink) =>
@@ -63,17 +61,6 @@ export default function ReelsSheet({ visible, links, onClose, onAdd, onDelete, o
           <Text style={[styles.pasteText, { color: deep }]}>붙여넣기</Text>
         </TouchableOpacity>
       </View>
-      <View style={styles.field}>
-        <TextInput
-          style={styles.input}
-          value={memo}
-          onChangeText={setMemo}
-          placeholder="한마디 남기기 (선택)"
-          placeholderTextColor={COLORS.sub}
-          selectionColor={color}
-          returnKeyType="done"
-        />
-      </View>
 
       {links.length > 0 && (
         <>
@@ -85,7 +72,7 @@ export default function ReelsSheet({ visible, links, onClose, onAdd, onDelete, o
                   <View style={[styles.play, { backgroundColor: soft }]}>
                     <Ionicons name={parseYoutube(link.url) ? 'logo-youtube' : 'play'} size={17} color={deep} />
                   </View>
-                  <Text style={styles.memo} numberOfLines={1}>{link.memo || `영상 ${i + 1}`}</Text>
+                  <Text style={styles.name} numberOfLines={1}>영상 {i + 1}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity onPress={() => confirmDelete(link)} hitSlop={12} accessibilityLabel="영상 빼기">
                   <Ionicons name="close" size={20} color={COLORS.sub} />
@@ -110,5 +97,5 @@ const styles = StyleSheet.create({
   line: { borderTopWidth: 1, borderTopColor: COLORS.line },
   rowMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 13 },
   play: { width: 44, height: 44, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
-  memo: { flex: 1, fontFamily: FONTS.semi, fontSize: 16, color: COLORS.ink },
+  name: { flex: 1, fontFamily: FONTS.semi, fontSize: 16, color: COLORS.ink },
 })

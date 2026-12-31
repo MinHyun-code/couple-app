@@ -205,8 +205,8 @@ export default function DateIdeasScreen() {
       return false
     }
   }
-  const addLink = async (id: string, url: string, memo: string | null) => {
-    const ok = await saveLinks(id, links => [...links, { url, liked: false, memo }])
+  const addLink = async (id: string, url: string) => {
+    const ok = await saveLinks(id, links => [...links, { url, liked: false }])
     if (ok && partner?.push_token) {
       sendPushNotification(partner.push_token, '새 영상이 담겼어요 🎬', `"${find(id)?.title}"에 같이 볼 영상이 추가됐어요`, { type: 'reel', id })
     }
@@ -399,7 +399,7 @@ export default function DateIdeasScreen() {
         visible={!!reelsIdea}
         links={reelsIdea?.instagram_links ?? []}
         onClose={() => setReelsId(null)}
-        onAdd={(url, memo) => { if (reelsId) addLink(reelsId, url, memo) }}
+        onAdd={url => { if (reelsId) addLink(reelsId, url) }}
         onDelete={url => { if (reelsId) deleteLink(reelsId, url) }}
         onOpen={index => {
           const id = reelsId
@@ -412,12 +412,11 @@ export default function DateIdeasScreen() {
       <Modal visible={!!viewerIdea} animationType="slide" statusBarTranslucent transparent onRequestClose={() => setViewer(null)}>
         {viewerIdea && viewer && (
           <ReelViewerScreen
-            title={viewerIdea.title}
             links={viewerIdea.instagram_links ?? []}
             initialIndex={viewer.index}
             onClose={() => setViewer(null)}
             onToggleLike={url => toggleLike(viewer.id, url)}
-            onAddLink={(url, memo) => addLink(viewer.id, url, memo)}
+            onAddLink={url => addLink(viewer.id, url)}
             onDeleteLink={url => deleteLink(viewer.id, url)}
           />
         )}
