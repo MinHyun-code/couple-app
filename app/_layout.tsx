@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState } from 'react-native'
-import { Stack, useRouter } from 'expo-router'
+import { Stack, useRouter, useSegments } from 'expo-router'
+import * as SplashScreen from 'expo-splash-screen'
 import { StatusBar } from 'expo-status-bar'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { useFonts } from 'expo-font'
@@ -8,7 +9,12 @@ import * as Notifications from 'expo-notifications'
 import { supabase } from '../src/lib/supabase'
 import { useAuthStore, useCoupleStore } from '../src/store'
 import { userApi } from '../src/lib/api'
+import LaunchScreen from '../src/components/LaunchScreen'
 import { registerForPushNotificationsAsync, resolveNotificationRoute, scheduleMilestoneNotifications } from '../src/lib/notifications'
+
+// 멈춘 시작 화면은 LaunchScreen 이 준비되면 직접 숨긴다
+SplashScreen.preventAutoHideAsync().catch(() => {})
+SplashScreen.setOptions({ fade: false })
 
 // 로그인한 유저의 Expo 푸시 토큰을 발급받아 DB에 최신 상태로 저장 (기기/앱 재설치 시 토큰이 바뀔 수 있음)
 async function syncPushToken(userId: string, currentToken?: string | null) {
@@ -24,6 +30,10 @@ export default function RootLayout() {
   const { setUser } = useAuthStore()
   const { loadCouple } = useCoupleStore()
   const router = useRouter()
+  // app/index.tsx 가 로그인·커플 확인을 마치고 다른 화면으로 보내면 로딩 끝
+  const loaded = (useSegments() as string[]).length > 0
+  const [launching, setLaunching] = useState(true)
+  const endLaunch = useCallback(() => setLaunching(false), [])
   const anniversary = useCoupleStore(s => s.couple?.anniversary ?? null)
 
   // 사귄 날이 설정/변경(상대방 변경 포함, 실시간 구독)되거나 로그아웃되면 기념일 알림 다시 예약
@@ -124,6 +134,7 @@ export default function RootLayout() {
         <Stack.Screen name="event/[id]" options={{ headerShown: false }} />
         <Stack.Screen name="media/[eventId]" options={{ presentation: 'fullScreenModal' }} />
       </Stack>
+      {launching && <LaunchScreen ready={loaded} onDone={endLaunch} />}
     </GestureHandlerRootView>
   )
 }

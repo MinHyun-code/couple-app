@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'expo-router'
-import { View, Image, StyleSheet } from 'react-native'
+import { View } from 'react-native'
+import { LAUNCH_BG } from '../src/components/LaunchScreen'
 import { useAuthStore, useCoupleStore } from '../src/store'
 
 export default function Index() {
@@ -28,14 +29,6 @@ export default function Index() {
     }
   }, [isAuthenticated, isLoading, coupleChecked, couple])
 
-  return (
-    <View style={styles.container}>
-      <Image source={require('../src/assets/splash.png')} style={styles.image} resizeMode="cover" />
-    </View>
-  )
+  // 이 동안은 app/_layout.tsx 의 LaunchScreen 이 위에 떠 있다
+  return <View style={{ flex: 1, backgroundColor: LAUNCH_BG }} />
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1 },
-  image: { flex: 1, width: '100%', height: '100%' },
-})

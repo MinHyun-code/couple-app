@@ -66,9 +66,14 @@
       [
         "expo-splash-screen",
         {
-          "image": "./src/assets/splash.png",
+          "image": "./src/assets/launch/start.png",
+          "imageWidth": 400,
           "resizeMode": "contain",
-          "backgroundColor": "#FBF3EE"
+          "backgroundColor": "#FFF4F2",
+          "android": {
+            "image": "./src/assets/launch/start.png",
+            "imageWidth": 200
+          }
         }
       ],
       "expo-dev-client",
