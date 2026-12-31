@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "우리의 날",
+    "name": "오리로그",
     "slug": "couple-app",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -25,7 +25,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./src/assets/app-adaptive-icon.png",
-        "backgroundColor": "#FF6B9D"
+        "backgroundColor": "#FFD3D9"
       },
       "package": "com.together.ourdays",
       "versionCode": 1

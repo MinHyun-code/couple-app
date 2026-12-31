@@ -15,14 +15,16 @@ const LENGTH = 1.15 // 초
 export const LAUNCH_BG = '#FFF4F2'
 
 type Box = [left: number, top: number, width: number, height: number]
-const LETTERS: { source: ImageSourcePropType; box: Box }[] = [
+export const LETTERS: { source: ImageSourcePropType; box: Box }[] = [
   { source: require('../assets/launch/logo-o.png'), box: [70.51, 312.45, 71.09, 84.63] },
   { source: require('../assets/launch/logo-ri.png'), box: [134.28, 312.45, 67.71, 84.63] },
   { source: require('../assets/launch/logo-l.png'), box: [219.01, 312.45, 24.21, 84.63] },
   { source: require('../assets/launch/logo-lo.png'), box: [235.9, 312.45, 50.9, 84.63] },
   { source: require('../assets/launch/logo-g.png'), box: [279.48, 312.45, 46.27, 84.63] },
 ]
-const EGG: Box = [198.2, 356.08, 23.81, 22.23]
+export const EGG: { source: ImageSourcePropType; box: Box } = {
+  source: require('../assets/launch/egg.png'), box: [198.2, 356.08, 23.81, 22.23],
+}
 const TAG: Box = [62.77, 418.47, 270.72, 34.02]
 const HEART: Box = [176.79, 8.48, 42.68, 39.25]
 
@@ -138,8 +140,8 @@ export default function LaunchScreen({ ready, onDone }: { ready: boolean; onDone
         <Animated.Image source={require('../assets/launch/heart.png')} style={[place(HEART), heartStyle]} />
         {LETTERS.map((_, i) => <Letter key={i} time={time} index={i} />)}
         <Animated.Image
-          source={require('../assets/launch/egg.png')}
-          style={[place(EGG), { transformOrigin: '50% 100%' }, eggStyle]}
+          source={EGG.source}
+          style={[place(EGG.box), { transformOrigin: '50% 100%' }, eggStyle]}
         />
         <Animated.Image source={require('../assets/launch/tag.png')} style={[place(TAG), tagStyle]} />
       </View>

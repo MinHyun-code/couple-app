@@ -10,6 +10,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { SkeletonBlock } from './EventDetailSkeleton'
 import { calendarApi } from '../lib/api'
 import { useThemeStore } from '../store'
+import { lastDay, shortRange } from '../lib/eventDates'
 import { FONT_HEADING, THEMES } from '../theme'
 import { getRegionByCode } from '../data/regions'
 import type { CalendarEvent, EventMedia, DateCategory } from '../types'
@@ -272,6 +273,7 @@ export default function EventDetail({ event, readOnly, onEdit, onDeleted }: {
             </TouchableOpacity>
           )}
         </View>
+        {lastDay(event) > event.event_date && <Text style={[styles.range, { color: primary }]}>{shortRange(event.event_date, lastDay(event))}</Text>}
         {event.description ? <Text style={styles.desc}>{event.description}</Text> : null}
       </View>
 
@@ -351,6 +353,7 @@ const styles = StyleSheet.create({
   viewBody: { gap: 20, paddingTop: 4 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   title: { flex: 1, fontFamily: FONT_HEADING, fontSize: 19, color: '#222' },
+  range: { fontFamily: FONT_HEADING, fontSize: 14, marginTop: 4 },
   desc: { fontFamily: FONT_HEADING, fontSize: 14, color: '#555', lineHeight: 22 },
   tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   tag: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, maxWidth: '100%' },

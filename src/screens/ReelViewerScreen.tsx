@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity,
+  View, Text, StyleSheet, FlatList, TouchableOpacity, Pressable,
   Dimensions, ViewToken, ActivityIndicator, Linking, Alert,
 } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
@@ -11,6 +11,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { ConfirmSheet } from '../components/BottomSheet'
 import ReelsSheet from '../components/ReelsSheet'
 import { REEL_PAGE_JS, parseReelMessage, setReelJs } from '../lib/reelPage'
+import { parseYoutube, youtubeHtml, youtubeUrl, YOUTUBE_ORIGIN } from '../lib/youtube'
 import { useThemeStore } from '../store'
 import type { InstagramLink } from '../types'
 import { FONTS, THEMES } from '../theme'
@@ -23,6 +24,7 @@ const VIDEO_HEIGHT = Math.min(SCREEN_HEIGHT, Math.round((SCREEN_WIDTH * 16) / 9)
 const BELOW_VIDEO = SCREEN_HEIGHT - VIDEO_HEIGHT
 const TOP_BAR = 58
 const INFO_HEIGHT = 84
+const PAGE_BUTTON = 60 // 인스타그램 화면 그대로일 때 아래에 두는 버튼 자리
 
 // /embed/ 위젯은 다른 웹사이트에 박아넣는 카드형 디자인이라 PC스럽게 보인다.
 // 게시물 원본 링크를 모바일 UA로 열고, 그 안의 영상만 크게 보여준다 (src/lib/reelPage.ts)
@@ -31,8 +33,11 @@ const toCleanUrl = (url: string) => url.trim().split('?')[0].replace(/\/+$/, '')
 const MOBILE_USER_AGENT =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1'
 
-const openInstagram = (url: string) =>
-  Linking.openURL(toCleanUrl(url)).catch(() => Alert.alert('인스타그램을 열지 못했어요'))
+const openOriginal = (url: string) => {
+  const youtube = parseYoutube(url)
+  Linking.openURL(youtube ? youtubeUrl(youtube) : toCleanUrl(url))
+    .catch(() => Alert.alert(youtube ? '유튜브를 열지 못했어요' : '인스타그램을 열지 못했어요'))
+}
 
 type Props = {
   title: string
@@ -57,6 +62,12 @@ export default function ReelViewerScreen({ title, links, initialIndex, onClose, 
   const { color, deep } = THEMES[useThemeStore(s => s.themeKey)]
   const currentIndex = Math.max(0, Math.min(index, links.length - 1)) // 마지막 릴스를 빼면 앞의 것으로
   const sheetOpen = showAddModal || !!deletingUrl
+  // 인스타그램 화면을 그대로 보여주는 중인 링크. 옆으로 미는 동작을 게시물 넘기기에 양보한다
+  const [pageUrls, setPageUrls] = useState<Record<string, boolean>>({})
+  const setPage = useCallback((url: string, on: boolean) => {
+    setPageUrls(prev => !!prev[url] === on ? prev : { ...prev, [url]: on })
+  }, [])
+  const showingPage = !!pageUrls[links[currentIndex]?.url]
 
   const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken[] }) => {
     if (viewableItems.length > 0) setIndex(viewableItems[0].index ?? 0)
@@ -68,6 +79,7 @@ export default function ReelViewerScreen({ title, links, initialIndex, onClose, 
   // 이 제스처는 실패 처리되어 FlatList(세로 릴스 넘기기)로 그대로 넘어간다.
   // → 네이티브 스레드에서 방향을 먼저 판정하므로 PanResponder(JS 스레드)처럼 서로 씹히지 않음
   const closeGesture = Gesture.Pan()
+    .enabled(!showingPage)
     .activeOffsetX([-15, 15])
     .failOffsetY([-10, 10])
     .onUpdate(e => {
@@ -105,9 +117,9 @@ export default function ReelViewerScreen({ title, links, initialIndex, onClose, 
           viewabilityConfig={{ itemVisiblePercentThreshold: 60 }}
           ListEmptyComponent={
             <View style={styles.empty}>
-              <Text style={styles.emptyText}>아직 담아둔 릴스가 없어요</Text>
+              <Text style={styles.emptyText}>아직 담아둔 영상이 없어요</Text>
               <TouchableOpacity style={[styles.solidBtn, { backgroundColor: deep }]} onPress={() => setShowAddModal(true)}>
-                <Text style={styles.btnText}>릴스 담기</Text>
+                <Text style={styles.btnText}>영상 담기</Text>
               </TouchableOpacity>
             </View>
           }
@@ -119,6 +131,7 @@ export default function ReelViewerScreen({ title, links, initialIndex, onClose, 
                 active={i === currentIndex && !sheetOpen}
                 sound={sound}
                 onSound={setSound}
+                onPage={setPage}
               />
               <View style={[styles.info, { paddingBottom: insets.bottom + Math.max(14, (BELOW_VIDEO - insets.bottom - 48) / 2) }]} pointerEvents="box-none">
                 <View style={styles.infoText} pointerEvents="none">
@@ -128,10 +141,10 @@ export default function ReelViewerScreen({ title, links, initialIndex, onClose, 
                 <TouchableOpacity style={styles.icon} onPress={() => onToggleLike(item.url)} accessibilityLabel={item.liked ? '좋아요 취소' : '좋아요'}>
                   <Ionicons name={item.liked ? 'heart' : 'heart-outline'} size={28} color={item.liked ? color : '#fff'} />
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.icon} onPress={() => openInstagram(item.url)} accessibilityLabel="인스타그램에서 보기">
-                  <Ionicons name="logo-instagram" size={25} color="#fff" />
+                <TouchableOpacity style={styles.icon} onPress={() => openOriginal(item.url)} accessibilityLabel={parseYoutube(item.url) ? '유튜브에서 보기' : '인스타그램에서 보기'}>
+                  <Ionicons name={parseYoutube(item.url) ? 'logo-youtube' : 'logo-instagram'} size={25} color="#fff" />
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.icon} onPress={() => setDeletingUrl(item.url)} accessibilityLabel="릴스 빼기">
+                <TouchableOpacity style={styles.icon} onPress={() => setDeletingUrl(item.url)} accessibilityLabel="영상 빼기">
                   <Ionicons name="trash-outline" size={25} color="#fff" />
                 </TouchableOpacity>
               </View>
@@ -150,7 +163,7 @@ export default function ReelViewerScreen({ title, links, initialIndex, onClose, 
           {links.length > 0 && <Text style={styles.count}>{currentIndex + 1} / {links.length}</Text>}
           <View style={[styles.side, styles.right]} pointerEvents="box-none">
             <TouchableOpacity style={styles.pill} onPress={() => setShowAddModal(true)}>
-              <Text style={styles.pillText}>릴스 담기</Text>
+              <Text style={styles.pillText}>영상 담기</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -164,8 +177,8 @@ export default function ReelViewerScreen({ title, links, initialIndex, onClose, 
         />
         <ConfirmSheet
           visible={!!deletingUrl}
-          title="이 릴스를 뺄까요?"
-          message={'담아둔 목록에서만 빠지고,\n인스타그램 원본은 그대로 있어요.'}
+          title="이 영상을 뺄까요?"
+          message={'담아둔 목록에서만 빠지고,\n원본은 그대로 있어요.'}
           action="빼기"
           color={deep}
           onClose={() => setDeletingUrl(null)}
@@ -177,19 +190,23 @@ export default function ReelViewerScreen({ title, links, initialIndex, onClose, 
 }
 
 // 영상 한 개. loading → video(영상만 꽉 차게) / page(영상을 못 찾아 인스타그램 화면 그대로) / error
-function ReelVideo({ url, mounted, active, sound, onSound }: {
+// 유튜브는 공식 재생기로 보여준다. 앱 안에서 못 보는 영상이면 blocked
+function ReelVideo({ url, mounted, active, sound, onSound, onPage }: {
   url: string
   mounted: boolean
   active: boolean
   sound: boolean
   onSound: (on: boolean) => void
+  onPage: (url: string, on: boolean) => void
 }) {
   const insets = useSafeAreaInsets()
   const web = useRef<WebView<{}>>(null)
-  const [mode, setMode] = useState<'loading' | 'video' | 'page' | 'error'>('loading')
+  const youtube = useMemo(() => parseYoutube(url), [url])
+  const [mode, setMode] = useState<'loading' | 'video' | 'page' | 'error' | 'blocked'>('loading')
   const [state, setState] = useState({ muted: true, paused: false })
 
   useEffect(() => { if (!mounted) setMode('loading') }, [mounted])
+  useEffect(() => { onPage(url, mounted && mode === 'page') }, [url, mounted, mode, onPage])
   useEffect(() => { web.current?.injectJavaScript(setReelJs(active, sound)) }, [active, sound])
 
   const onMessage = (data: string) => {
@@ -197,6 +214,8 @@ function ReelVideo({ url, mounted, active, sound, onSound }: {
     if (!m) return
     if (m.type === 'ready') web.current?.injectJavaScript(setReelJs(active, sound))
     if (m.type === 'page') setMode('page')
+    if (m.type === 'blocked') setMode('blocked')
+    if (m.type === 'failed') setMode('error')
     if (m.type === 'video') {
       setMode('video')
       setState({ muted: m.muted, paused: m.paused })
@@ -214,9 +233,24 @@ function ReelVideo({ url, mounted, active, sound, onSound }: {
     </View>
   )
 
+  if (mode === 'blocked') return (
+    <View style={styles.empty}>
+      <Text style={styles.emptyText}>이 영상은 앱 안에서 볼 수 없어요</Text>
+      <TouchableOpacity style={styles.solidBtn} onPress={() => openOriginal(url)}>
+        <Text style={styles.btnText}>유튜브에서 보기</Text>
+      </TouchableOpacity>
+    </View>
+  )
+
+  // 쇼츠가 아닌 유튜브 영상은 가로 비율 그대로, 위아래 버튼 사이 가운데에 놓는다
+  const wide = !!youtube && !youtube.shorts
+  const wideHeight = Math.round((SCREEN_WIDTH * 9) / 16)
+  const wideTop = Math.round((insets.top + TOP_BAR + SCREEN_HEIGHT - insets.bottom - INFO_HEIGHT - wideHeight) / 2)
+
   // 인스타그램 화면을 그대로 보여줄 때는 위아래 버튼에 가리지 않게 안쪽에 넣는다
   const frame = mode === 'page'
-    ? { top: insets.top + TOP_BAR, height: SCREEN_HEIGHT - insets.top - TOP_BAR - insets.bottom - INFO_HEIGHT }
+    ? { top: insets.top + TOP_BAR, height: SCREEN_HEIGHT - insets.top - TOP_BAR - insets.bottom - INFO_HEIGHT - PAGE_BUTTON }
+    : wide ? { top: wideTop, height: wideHeight }
     : { top: 0, height: VIDEO_HEIGHT }
 
   return (
@@ -224,16 +258,23 @@ function ReelVideo({ url, mounted, active, sound, onSound }: {
       <View style={[styles.frame, frame]}>
         <WebView<{}>
           ref={web}
-          source={{ uri: toCleanUrl(url) }}
+          source={youtube ? { html: youtubeHtml(youtube), baseUrl: YOUTUBE_ORIGIN } : { uri: toCleanUrl(url) }}
           style={[styles.webview, mode === 'loading' && styles.hidden]}
-          userAgent={MOBILE_USER_AGENT}
-          injectedJavaScript={REEL_PAGE_JS}
+          userAgent={youtube ? undefined : MOBILE_USER_AGENT}
+          injectedJavaScript={youtube ? undefined : REEL_PAGE_JS}
+          // 재생기 안의 유튜브 로고나 제목을 누르면 유튜브로 보낸다
+          onShouldStartLoadWithRequest={request => {
+            if (!youtube || request.isTopFrame === false || !parseYoutube(request.url) || request.url.includes('/embed/')) return true
+            Linking.openURL(request.url).catch(() => {})
+            return false
+          }}
           onMessage={e => onMessage(e.nativeEvent.data)}
           onError={() => setMode('error')}
+          onContentProcessDidTerminate={() => setMode('error')} // 메모리가 모자라 페이지가 꺼지면 멈춘 화면 대신 다시 불러오기
           allowsInlineMediaPlayback
           mediaPlaybackRequiresUserAction={false}
-          scrollEnabled={mode === 'page'}
-          nestedScrollEnabled={mode === 'page'}
+          // 위아래로 밀면 언제나 다음 영상으로 넘어간다. 게시물 안의 좌우 넘기기는 이 값과 상관없이 된다
+          scrollEnabled={false}
           bounces={false}
           overScrollMode="never"
         />
@@ -244,13 +285,26 @@ function ReelVideo({ url, mounted, active, sound, onSound }: {
           </View>
         )}
       </View>
+      {mode === 'page' && (
+        <View style={[styles.pageBar, { bottom: insets.bottom + INFO_HEIGHT }]} pointerEvents="box-none">
+          <TouchableOpacity style={styles.solidBtn} onPress={() => openOriginal(url)}>
+            <Text style={styles.btnText}>인스타그램에서 보기</Text>
+          </TouchableOpacity>
+        </View>
+      )}
       {/* 영상 끝이 뚝 끊겨 보이지 않게 이어준다. 화면이 짧은 폰은 제목이 영상 위에 겹쳐서 더 넓게 어둡게 한다 */}
-      {mode !== 'page' && <View style={[styles.bottomShade, BELOW_VIDEO > INFO_HEIGHT ? { bottom: BELOW_VIDEO, height: 72 } : { bottom: 0, height: 240 }]} pointerEvents="none" />}
+      {mode !== 'page' && !wide && <View style={[styles.bottomShade, BELOW_VIDEO > INFO_HEIGHT ? { bottom: BELOW_VIDEO, height: 72 } : { bottom: 0, height: 240 }]} pointerEvents="none" />}
       {mode === 'video' && active && state.muted && !state.paused && (
-        <View style={[styles.mute, { bottom: Math.max(BELOW_VIDEO, insets.bottom + INFO_HEIGHT) + 14 }]} pointerEvents="none">
+        // 릴스는 영상 아무 데나 눌러도 소리가 켜지고, 유튜브는 이 버튼을 눌러 켠다
+        <Pressable
+          style={[styles.mute, wide ? { top: wideTop + wideHeight + 16 } : { bottom: Math.max(BELOW_VIDEO, insets.bottom + INFO_HEIGHT) + (youtube ? 60 : 14) }]}
+          pointerEvents={youtube ? 'auto' : 'none'}
+          onPress={() => onSound(true)}
+          hitSlop={8}
+        >
           <Ionicons name="volume-mute" size={16} color="#fff" />
           <Text style={styles.muteText}>눌러서 소리 켜기</Text>
-        </View>
+        </Pressable>
       )}
     </>
   )
@@ -302,6 +356,7 @@ const styles = StyleSheet.create({
   subtitle: { fontFamily: FONTS.medium, color: 'rgba(255,255,255,0.78)', fontSize: 14, marginTop: 2 },
   icon: { width: 46, height: 48, alignItems: 'center', justifyContent: 'center' },
 
+  pageBar: { position: 'absolute', left: 0, right: 0, height: PAGE_BUTTON, alignItems: 'center', justifyContent: 'center' },
   empty: { height: SCREEN_HEIGHT, alignItems: 'center', justifyContent: 'center', gap: 14 },
   emptyText: { fontFamily: FONTS.semi, color: '#B5AEB2', fontSize: 15 },
   solidBtn: { paddingHorizontal: 22, paddingVertical: 12, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.16)' },

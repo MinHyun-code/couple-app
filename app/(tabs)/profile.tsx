@@ -36,7 +36,7 @@ export default function ProfileScreen() {
   const { user, setUser } = useAuthStore()
   const { couple, partner } = useCoupleStore()
   const { themeKey, setTheme } = useThemeStore()
-  const { deep, bg } = THEMES[themeKey]
+  const { deep, bg, soft } = THEMES[themeKey]
   const [sheet, setSheet] = useState<'nickname' | 'anniversary' | null>(null)
   const [uploading, setUploading] = useState(false)
 
@@ -68,9 +68,9 @@ export default function ProfileScreen() {
   return (
     <View style={[styles.flex1, { backgroundColor: bg }]}>
       <ScrollView contentContainerStyle={styles.content} alwaysBounceVertical={false}>
-        <View style={[styles.hero, { paddingTop: insets.top }]}>
+        <View style={[styles.hero, { backgroundColor: soft, paddingTop: insets.top }]}>
           <View style={styles.art}>
-            <Image source={require('../../src/assets/app-icon.png')} style={styles.artImg} contentFit="contain" />
+            <Image source={require('../../src/assets/ducks-smile.webp')} style={styles.artImg} contentFit="contain" accessible accessibilityLabel="나란히 서서 웃는 오리 두 마리" />
           </View>
           <View style={styles.people}>
             <TouchableOpacity style={styles.person} onPress={changePhoto} activeOpacity={0.8} accessibilityLabel="내 사진 바꾸기">
@@ -148,10 +148,9 @@ export default function ProfileScreen() {
 const styles = StyleSheet.create({
   flex1: { flex: 1 },
   content: { paddingBottom: 32 },
-  // 앱 아이콘 그림의 바탕색과 같아서 그림이 배경에 자연스럽게 이어진다
-  hero: { backgroundColor: '#FCF3EE', borderBottomLeftRadius: 34, borderBottomRightRadius: 34, paddingBottom: 22 },
-  art: { height: 170, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  artImg: { width: 285, height: 285 },
+  hero: { borderBottomLeftRadius: 34, borderBottomRightRadius: 34, paddingBottom: 22 },
+  art: { alignItems: 'center', paddingTop: 10, paddingBottom: 6 },
+  artImg: { width: 205, height: 172 },
   people: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 30, paddingTop: 6 },
   person: { width: 92, alignItems: 'center' },
   avatar: { width: AVATAR, height: AVATAR, borderRadius: AVATAR / 2, overflow: 'hidden', backgroundColor: '#fff' },

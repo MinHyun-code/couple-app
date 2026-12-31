@@ -143,7 +143,7 @@ export default function SettingsScreen() {
       useAuthStore.setState({ user: null, isAuthenticated: false })
       await syncWidgetData(null).catch(() => {})
       router.replace('/login')
-      Alert.alert('계정 삭제 완료', '그동안 우리의 날을 이용해주셔서 고마워요.')
+      Alert.alert('계정 삭제 완료', '그동안 오리로그를 이용해주셔서 고마워요.')
     } catch (e: any) {
       Alert.alert('삭제하지 못했어요', e.message)
     } finally {

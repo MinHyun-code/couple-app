@@ -101,7 +101,7 @@ export default function IdeaSheet({ visible, idea, onClose, onSave }: {
             />
           </View>
           <ToolChip
-            icon="play" label={links.length > 0 ? `릴스 ${links.length}개` : '릴스'} active={links.length > 0}
+            icon="play" label={links.length > 0 ? `영상 ${links.length}개` : '영상'} active={links.length > 0}
             soft={soft} deep={deep}
             onPress={() => { Keyboard.dismiss(); setReelsVisible(true) }}
           />

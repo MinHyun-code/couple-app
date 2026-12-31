@@ -5,11 +5,14 @@ import { Image } from 'expo-image'
 import { differenceInCalendarDays } from 'date-fns'
 import { SkeletonBlock } from './EventDetailSkeleton'
 import { inCalendarTab, parseDay } from '../lib/calendarTab'
+import { coversDay, lastDay, layoutWeek, type CalendarItem } from '../lib/eventDates'
 import { calendarColors, COLORS, FONTS, THEMES, type CalendarTab, type ThemeKey } from '../theme'
 import type { CalendarEvent } from '../types'
 
 export const DAY_CELL_PAD_TOP = 4 // 날짜 칸 안에서 숫자 위 여백 (로딩 스피너 위치 계산에도 사용)
-const DAY_NUM_H = 32
+const DAY_NUM_H = 26
+const LANES = 2 // 하루에 보여줄 일정 수. 더 있으면 날짜 옆에 +개수
+const BARS_TOP = DAY_CELL_PAD_TOP + DAY_NUM_H + 2 // 일정 막대가 시작하는 높이
 const OTHER_MONTH = '#D9CDD2'
 
 type DayItem = { dateString: string; day: number; otherMonth: boolean }
@@ -108,18 +111,29 @@ function MonthGrid({ year, month, monthEvents, tab, userId, anniversary, themeKe
   // 기념일은 우리 캘린더에만
   const milestones = useMemo(() => buildMilestones(tab === 'us' ? anniversary : null, days), [tab, anniversary, days])
 
-  // 날짜별 일정 제목과 첫 번째 사진
-  const { titles, images } = useMemo(() => {
-    const titles: Record<string, string[]> = {}
+  // 막대로 보여줄 일정(기념일 먼저)과 날짜별 첫 번째 사진. 여러 날 일정의 사진은 시작일에 보여준다
+  const { items, images } = useMemo(() => {
+    const items: CalendarItem[] = Object.entries(milestones).map(([date, title]) => ({ key: date, title, start: date, end: date }))
     const images: DayImages = {}
     for (const e of monthEvents ?? []) {
       if (!inCalendarTab(e, tab, userId)) continue
-      ;(titles[e.event_date] ??= []).push(e.title)
+      items.push({ key: e.id, title: e.title, start: e.event_date, end: lastDay(e) })
       const img = images[e.event_date] ? undefined : e.media?.find(m => m.media_type === 'image')
       if (img) images[e.event_date] = { url: img.url, thumb: img.thumbnail_url }
     }
-    return { titles, images }
-  }, [monthEvents, tab, userId])
+    // 먼저 시작한 일정, 같은 날이면 기념일 → 긴 일정 순으로 위에 놓는다
+    const rank = (i: CalendarItem) => (i.key === i.start ? 0 : i.end > i.start ? 1 : 2)
+    items.sort((a, b) => a.start.localeCompare(b.start) || rank(a) - rank(b) || b.end.localeCompare(a.end))
+    return { items, images }
+  }, [monthEvents, tab, userId, milestones])
+
+  const weeks = useMemo(() => Array.from({ length: days.length / 7 }, (_, wi) => {
+    const week = days.slice(wi * 7, wi * 7 + 7)
+    // 우리 캘린더에서 사진이 있는 날은 사진만 보여준다 (막대는 그날을 건너뛴다)
+    const open = week.map(d => (d.otherMonth || (tab === 'us' && images[d.dateString]) ? null : d.dateString))
+    return { week, ...layoutWeek(items, open, LANES) }
+  }), [items, images, days, tab])
+  const barH = Math.min(18, Math.floor((dayH - BARS_TOP - 2) / LANES) - 1)
 
   // 사진이 하나씩 뜨지 않도록, 그 달 썸네일을 모두 받은 뒤 한꺼번에 보여준다
   // (느린 네트워크에서는 최대 3초까지만 기다림. 다시 불러올 때는 보이던 사진을 유지)
@@ -145,14 +159,13 @@ function MonthGrid({ year, month, monthEvents, tab, userId, anniversary, themeKe
 
   return (
     <>
-      {Array.from({ length: days.length / 7 }, (_, wi) => (
+      {weeks.map(({ week, bars, hidden }, wi) => (
         <View key={wi} style={[styles.weekRow, { height: dayH }]}>
-          {days.slice(wi * 7, wi * 7 + 7).map((day, di) => {
+          {week.map((day, di) => {
             const isToday = !day.otherMonth && day.dateString === today
             const img = !day.otherMonth && images[day.dateString] ? shownImages[day.dateString] : undefined
             const photoPending = !img && !day.otherMonth && !!images[day.dateString]
-            const milestone = milestones[day.dateString]
-            const labels = day.otherMonth ? [] : [...(milestone ? [milestone] : []), ...(titles[day.dateString] ?? [])]
+            const labels = day.otherMonth ? [] : items.filter(i => coversDay({ event_date: i.start, end_date: i.end }, day.dateString)).map(i => i.title)
             return (
               <TouchableOpacity
                 key={di}
@@ -177,26 +190,34 @@ function MonthGrid({ year, month, monthEvents, tab, userId, anniversary, themeKe
                     />
                     <View style={styles.dayPhotoDim} />
                     <Text style={styles.dayNumOnPhoto}>{day.day}</Text>
-                    {milestone && (
+                    {milestones[day.dateString] && (
                       <View style={styles.milestonePill}>
-                        <Text style={[styles.milestoneText, { color: deep }]} numberOfLines={1}>{milestone}</Text>
+                        <Text style={[styles.milestoneText, { color: deep }]} numberOfLines={1}>{milestones[day.dateString]}</Text>
                       </View>
                     )}
                   </Reanimated.View>
                 ) : (
-                  <>
-                    <DayNumber day={day} sunday={di === 0 ? sunday : null} today={today} deep={deep} />
-                    {labels.length > 0 && !photoPending && (
-                      <View style={[styles.eventLabel, { backgroundColor: soft }]}>
-                        <Text style={[styles.eventLabelText, styles.eventLabelTitle, { color: deep }]} numberOfLines={1} ellipsizeMode="clip">{labels[0]}</Text>
-                        {labels.length > 1 && <Text style={[styles.eventLabelText, { color: deep }]}>+{labels.length - 1}</Text>}
-                      </View>
-                    )}
-                  </>
+                  <DayNumber day={day} sunday={di === 0 ? sunday : null} today={today} deep={deep} />
                 )}
+                {hidden[di] > 0 && <Text style={[styles.more, { color: deep }, !!img && styles.moreOnPhoto]}>+{hidden[di]}</Text>}
               </TouchableOpacity>
             )
           })}
+          {/* 일정 막대: 여러 날 일정은 칸을 가로질러 이어진다. 누르는 건 아래 날짜 칸이 받는다 */}
+          {bars.map(b => (
+            <View
+              key={b.key}
+              pointerEvents="none"
+              style={[styles.bar, {
+                left: `${(b.col / 7) * 100}%`, width: `${(b.span / 7) * 100}%`,
+                top: BARS_TOP + b.lane * (barH + 1), height: barH,
+              }]}
+            >
+              <View style={[styles.barFill, { backgroundColor: soft }, b.opens && styles.barOpens, b.closes && styles.barCloses]}>
+                <Text style={[styles.barText, { color: deep, lineHeight: barH }]} numberOfLines={1} ellipsizeMode="clip">{b.title}</Text>
+              </View>
+            </View>
+          ))}
         </View>
       ))}
     </>
@@ -209,10 +230,16 @@ const styles = StyleSheet.create({
   weekRow: { flexDirection: 'row' },
   dayCell: { flex: 1, alignItems: 'center', paddingTop: DAY_CELL_PAD_TOP, paddingHorizontal: 1, overflow: 'hidden' },
   dayCircle: { width: DAY_NUM_H, height: DAY_NUM_H, borderRadius: DAY_NUM_H / 2, alignItems: 'center', justifyContent: 'center' },
-  dayNum: { fontFamily: FONTS.semi, fontSize: 16 },
-  eventLabel: { flexDirection: 'row', gap: 2, maxWidth: '100%', borderRadius: 6, paddingHorizontal: 5, paddingVertical: 2, marginTop: 1 },
-  eventLabelTitle: { flexShrink: 1 },
-  eventLabelText: { fontFamily: FONTS.semi, fontSize: 11 },
+  dayNum: { fontFamily: FONTS.semi, fontSize: 15 },
+  milestonePill: { position: 'absolute', left: 4, bottom: 4, borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1, backgroundColor: '#fff' },
+  milestoneText: { fontFamily: FONTS.bold, fontSize: 11 },
+  bar: { position: 'absolute' },
+  barFill: { flex: 1, paddingHorizontal: 4, overflow: 'hidden' },
+  barOpens: { marginLeft: 2, borderTopLeftRadius: 5, borderBottomLeftRadius: 5 },
+  barCloses: { marginRight: 2, borderTopRightRadius: 5, borderBottomRightRadius: 5 },
+  barText: { fontFamily: FONTS.semi, fontSize: 11 },
+  more: { position: 'absolute', top: 6, right: 2, fontFamily: FONTS.bold, fontSize: 10 },
+  moreOnPhoto: { right: 6, color: '#fff', textShadowColor: 'rgba(0,0,0,0.5)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
   dayPhoto: {
     position: 'absolute', top: 2, bottom: 2, left: 2, right: 2,
     borderRadius: 12, overflow: 'hidden', backgroundColor: '#F3ECEF',
@@ -223,6 +250,4 @@ const styles = StyleSheet.create({
     position: 'absolute', top: 5, left: 7, fontFamily: FONTS.bold, fontSize: 15, color: '#fff',
     textShadowColor: 'rgba(0,0,0,0.5)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4,
   },
-  milestonePill: { position: 'absolute', left: 4, bottom: 4, borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1, backgroundColor: '#fff' },
-  milestoneText: { fontFamily: FONTS.bold, fontSize: 11 },
 })

@@ -46,7 +46,7 @@ export default function CoupleConnectScreen() {
   const handleShare = async () => {
     if (!myCode) return
     await Share.share({
-      message: `💑 우리의 날 앱에서 커플 연동해요!\n초대 코드: ${myCode}\n앱을 설치하고 코드를 입력해주세요 💕`,
+      message: `💑 오리로그 앱에서 커플 연동해요!\n초대 코드: ${myCode}\n앱을 설치하고 코드를 입력해주세요 💕`,
     })
   }
 

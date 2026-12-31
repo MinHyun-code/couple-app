@@ -8,6 +8,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { useFavoriteRegionsStore } from '../store'
 import { FONT_HEADING } from '../theme'
 import { DATE_CAT_EMOJI } from './EventDetail'
+import { shortRange } from '../lib/eventDates'
 import { PROVINCES, getRegionsByProvince, getRegionByCode, REGIONS } from '../data/regions'
 import type { Region } from '../data/regions'
 import type { DateIdea } from '../types'
@@ -34,17 +35,34 @@ function buildMonthDays(year: number, month: number) {
   return days
 }
 
-export function DatePickerModal({ visible, value, primary, onClose, onSelect }: {
-  visible: boolean; value: string; primary: string; onClose: () => void; onSelect: (d: string) => void
+// onSelectRange가 있으면 시작일과 종료일을 고르고 "완료"를 누른다. 없으면 날짜 하나를 누르는 즉시 정해진다
+export function DatePickerModal({ visible, value, end, primary, onClose, onSelect, onSelectRange }: {
+  visible: boolean; value: string; end?: string; primary: string; onClose: () => void
+  onSelect?: (d: string) => void
+  onSelectRange?: (start: string, end: string) => void
 }) {
+  const [range, setRange] = useState({ from: value, to: end ?? value })
+  const [picking, setPicking] = useState<'from' | 'to'>('from')
+  const { from, to } = onSelectRange ? range : { from: value, to: value }
+
+  const pressDay = (d: string) => {
+    if (!onSelectRange) { onSelect?.(d); return }
+    // 시작일을 바꿔도 여러 날로 잡아둔 종료일은 유지한다. 하루짜리였으면 같이 옮긴다
+    if (picking === 'from') setRange({ from: d, to: from === to || to < d ? d : to })
+    // 시작일보다 앞을 누르면 그날부터 다시 잡는다
+    else setRange({ from: d < from ? d : from, to: d })
+    setPicking('to')
+  }
   const [year, setYear] = useState(() => parseInt(value.slice(0, 4)))
   const [month, setMonth] = useState(() => parseInt(value.slice(5, 7)))
   useEffect(() => {
     if (visible) {
       setYear(parseInt(value.slice(0, 4)))
       setMonth(parseInt(value.slice(5, 7)))
+      setRange({ from: value, to: end ?? value })
+      setPicking('from')
     }
-  }, [visible, value])
+  }, [visible, value, end])
 
   const days = buildMonthDays(year, month)
   const numWeeks = Math.ceil(days.length / 7)
@@ -62,6 +80,22 @@ export function DatePickerModal({ visible, value, primary, onClose, onSelect }: 
     <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
       <Pressable style={dpStyles.overlay} onPress={onClose}>
         <Pressable style={dpStyles.sheet} onPress={e => e.stopPropagation()}>
+          {onSelectRange && (
+            <View style={dpStyles.rangeRow}>
+              {([['from', '시작', from], ['to', '종료', to]] as const).map(([key, label, d]) => (
+                <TouchableOpacity
+                  key={key}
+                  style={[dpStyles.rangeBox, picking === key && { borderColor: primary }]}
+                  onPress={() => { setPicking(key); setYear(parseInt(d.slice(0, 4))); setMonth(parseInt(d.slice(5, 7))) }}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: picking === key }}
+                >
+                  <Text style={dpStyles.rangeLabel}>{label}</Text>
+                  <Text style={dpStyles.rangeDate}>{shortRange(d, d)}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
           <View style={dpStyles.header}>
             <TouchableOpacity style={dpStyles.navBtn} onPress={prevMonth}>
               <Text style={[dpStyles.navArrow, { color: primary }]}>‹</Text>
@@ -82,14 +116,18 @@ export function DatePickerModal({ visible, value, primary, onClose, onSelect }: 
                 <TouchableOpacity
                   key={di}
                   style={dpStyles.dayCell}
-                  onPress={() => !day.empty && onSelect(day.dateStr)}
+                  onPress={() => !day.empty && pressDay(day.dateStr)}
                   disabled={day.empty}
                 >
+                  {!day.empty && from < to && from <= day.dateStr && day.dateStr <= to && (
+                    <View style={[dpStyles.between, { backgroundColor: primary + '22' },
+                      day.dateStr === from && { left: '50%' }, day.dateStr === to && { right: '50%' }]} />
+                  )}
                   {!day.empty && (
-                    <View style={[dpStyles.dayCircle, day.dateStr === value && { backgroundColor: primary }]}>
+                    <View style={[dpStyles.dayCircle, (day.dateStr === from || day.dateStr === to) && { backgroundColor: primary }]}>
                       <Text style={[dpStyles.dayNum,
                         di === 0 && { color: '#FF6B6B' }, di === 6 && { color: '#74B9FF' },
-                        day.dateStr === value && { color: '#fff' },
+                        (day.dateStr === from || day.dateStr === to) && { color: '#fff' },
                       ]}>{day.day}</Text>
                     </View>
                   )}
@@ -97,6 +135,11 @@ export function DatePickerModal({ visible, value, primary, onClose, onSelect }: 
               ))}
             </View>
           ))}
+          {onSelectRange && (
+            <TouchableOpacity style={[dpStyles.done, { backgroundColor: primary }]} onPress={() => onSelectRange(from, to)} accessibilityRole="button">
+              <Text style={dpStyles.doneText}>완료</Text>
+            </TouchableOpacity>
+          )}
         </Pressable>
       </Pressable>
     </Modal>
@@ -104,6 +147,13 @@ export function DatePickerModal({ visible, value, primary, onClose, onSelect }: 
 }
 
 const dpStyles = StyleSheet.create({
+  rangeRow: { flexDirection: 'row', gap: 8, marginBottom: 12, paddingHorizontal: 4 },
+  rangeBox: { flex: 1, borderRadius: 13, borderWidth: 1.5, borderColor: 'transparent', backgroundColor: '#F6F3F4', paddingVertical: 9, paddingHorizontal: 13 },
+  rangeLabel: { fontFamily: FONT_HEADING, fontSize: 12, color: '#999' },
+  rangeDate: { fontFamily: FONT_HEADING, fontSize: 15, color: '#222', marginTop: 2 },
+  between: { position: 'absolute', top: 3, bottom: 3, left: 0, right: 0 },
+  done: { height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', marginTop: 12, marginHorizontal: 4 },
+  doneText: { fontFamily: FONT_HEADING, fontSize: 15, color: '#fff' },
   overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center' },
   sheet: { backgroundColor: '#fff', borderRadius: 20, paddingVertical: 16, paddingHorizontal: 12, width: SCREEN_W - 48 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },

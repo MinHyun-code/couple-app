@@ -46,6 +46,7 @@ export type CalendarEvent = {
   title: string
   description: string | null
   event_date: string
+  end_date?: string | null // 여러 날 일정의 마지막 날. 비어 있으면 하루짜리
   category: EventCategory
   is_completed: boolean
   is_recurring?: boolean

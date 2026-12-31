@@ -9,9 +9,9 @@ import { Ionicons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router'
 import { format } from 'date-fns'
-import { ko } from 'date-fns/locale'
 import { dateApi, calendarApi } from '../lib/api'
 import { parseDay } from '../lib/calendarTab'
+import { eventDateLabel } from '../lib/eventDates'
 import { DATE_CATEGORIES, categoryLabel } from '../lib/dateIdeas'
 import { sendPushNotification } from '../lib/notifications'
 import { useAuthStore, useCoupleStore, useThemeStore } from '../store'
@@ -208,7 +208,7 @@ export default function DateIdeasScreen() {
   const addLink = async (id: string, url: string, memo: string | null) => {
     const ok = await saveLinks(id, links => [...links, { url, liked: false, memo }])
     if (ok && partner?.push_token) {
-      sendPushNotification(partner.push_token, '새 릴스가 등록됐어요 🎬', `"${find(id)?.title}"에 같이 볼 영상이 추가됐어요`, { type: 'reel', id })
+      sendPushNotification(partner.push_token, '새 영상이 담겼어요 🎬', `"${find(id)?.title}"에 같이 볼 영상이 추가됐어요`, { type: 'reel', id })
     }
   }
   const deleteLink = (id: string, url: string) => saveLinks(id, links => links.filter(l => l.url !== url))
@@ -217,13 +217,13 @@ export default function DateIdeasScreen() {
   const reelButton = (idea: DateIdea) => {
     const count = idea.instagram_links?.length ?? 0
     return count > 0 ? (
-      <TouchableOpacity style={[styles.reel, { backgroundColor: soft }]} onPress={() => setViewer({ id: idea.id, index: 0 })} hitSlop={8} accessibilityLabel={`릴스 ${count}개 보기`}>
+      <TouchableOpacity style={[styles.reel, { backgroundColor: soft }]} onPress={() => setViewer({ id: idea.id, index: 0 })} hitSlop={8} accessibilityLabel={`영상 ${count}개 보기`}>
         <Ionicons name="play" size={13} color={deep} />
         <Text style={[styles.reelText, { color: deep }]}>{count}</Text>
       </TouchableOpacity>
     ) : (
       <TouchableOpacity style={[styles.reel, styles.reelEmpty]} onPress={() => setReelsId(idea.id)} hitSlop={8}>
-        <Text style={[styles.reelText, { color: COLORS.body }]}>릴스 담기</Text>
+        <Text style={[styles.reelText, { color: COLORS.body }]}>영상 담기</Text>
       </TouchableOpacity>
     )
   }
@@ -379,7 +379,7 @@ export default function DateIdeasScreen() {
                   <TouchableOpacity key={ev.id} style={styles.linked} onPress={() => { setSelectedId(null); router.push(`/event/${ev.id}` as any) }}>
                     <View style={styles.flex1}>
                       <Text style={styles.rowTitle} numberOfLines={1}>{ev.title}</Text>
-                      <Text style={styles.rowSub}>{format(parseDay(ev.event_date), 'yyyy년 M월 d일 (E)', { locale: ko })}</Text>
+                      <Text style={styles.rowSub}>{eventDateLabel(ev)}</Text>
                     </View>
                     <Ionicons name="chevron-forward" size={18} color={COLORS.faint} />
                   </TouchableOpacity>

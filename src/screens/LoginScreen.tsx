@@ -13,11 +13,12 @@ import { SOCIAL_PROVIDERS, signInWithSocial, type SocialProvider } from '../lib/
 import { useAuthStore } from '../store'
 import { COLORS, FONTS, THEMES } from '../theme'
 import BottomSheet from '../components/BottomSheet'
+import DuckLogo from '../components/DuckLogo'
 import SocialIcon from '../components/SocialIcon'
 
 type Mode = 'login' | 'signup'
 
-// 앱 아이콘 그림(1024×1024)에서 두 사람이 있는 부분만 잘라서 보여준다
+// 커플 그림(1024×1024)에서 두 사람이 있는 부분만 잘라서 보여준다
 const ART = { size: 1024, left: 130, top: 240, width: 760, height: 530 }
 
 function CoupleArt({ width }: { width: number }) {
@@ -25,7 +26,7 @@ function CoupleArt({ width }: { width: number }) {
   return (
     <View style={{ width, height: ART.height * scale, overflow: 'hidden' }}>
       <Image
-        source={require('../assets/app-icon.png')}
+        source={require('../assets/couple-art.png')}
         style={{
           position: 'absolute', left: -ART.left * scale, top: -ART.top * scale,
           width: ART.size * scale, height: ART.size * scale,
@@ -109,7 +110,7 @@ export default function LoginScreen() {
         <View style={styles.hero}>
           {/* 작은 화면에서는 그림을 줄여 버튼까지 한 화면에 보이게 한다 */}
           <CoupleArt width={Math.min(296, width - 80, height * 0.35)} />
-          <Text style={styles.title}>우리의 날</Text>
+          <View style={styles.logo}><DuckLogo width={190} /></View>
           <Text style={styles.tagline}>사소한 하루도, 특별한 추억으로</Text>
         </View>
 
@@ -227,7 +228,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#FBF4EE' },
   inner: { flexGrow: 1, paddingHorizontal: 24 },
   hero: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 24 },
-  title: { fontFamily: FONTS.extra, fontSize: 34, lineHeight: 42, color: '#5A4336', marginTop: 28 },
+  logo: { marginTop: 14 },
   tagline: { fontFamily: FONTS.medium, fontSize: 16, lineHeight: 24, color: '#7A6255', marginTop: 8 },
   socialList: { gap: 10 },
   socialBtn: {

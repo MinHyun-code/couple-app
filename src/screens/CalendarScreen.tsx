@@ -17,6 +17,7 @@ import QuickBar, { QUICK_BAR_SPACE } from '../components/QuickBar'
 import MonthGrid, { DAY_CELL_PAD_TOP, MonthNumbers, weeksInMonth } from '../components/MonthGrid'
 import { calendarApi } from '../lib/api'
 import { coupleNames, inCalendarTab, parseDay } from '../lib/calendarTab'
+import { coversDay } from '../lib/eventDates'
 import { daysTogether, nextMilestone } from '../lib/anniversary'
 import { useAuthStore, useCalendarTabStore, useCoupleStore, useThemeStore, useViewedDateStore } from '../store'
 import type { CalendarEvent, User } from '../types'
@@ -118,8 +119,10 @@ export default function CalendarScreen() {
   // 입력창 자리를 남기고, 6주인 달도 스크롤 없이 다 보이는 높이 (화면이 작으면 아래로 스크롤)
   const dayH = useMemo(() => {
     if (calHeight === 0) return 60
-    return Math.min(90, Math.max(58, Math.floor((calHeight - gridTop - QUICK_BAR_SPACE) / 6)))
+    return Math.min(90, Math.max(64, Math.floor((calHeight - gridTop - QUICK_BAR_SPACE) / 6)))
   }, [calHeight, gridTop])
+
+  const bottomSpace = tab === 'partner' ? 24 : QUICK_BAR_SPACE // 상대 캘린더에는 입력창이 없다
 
   const togetherDays = daysTogether(couple?.anniversary, parseDay(today))
   const nextDay = nextMilestone(couple?.anniversary, parseDay(today))
@@ -276,7 +279,7 @@ export default function CalendarScreen() {
     <View style={[styles.container, { paddingTop: insets.top, backgroundColor: bg }]}>
       <ScrollView
         style={styles.flex1}
-        contentContainerStyle={{ paddingBottom: tab === 'partner' ? 24 : QUICK_BAR_SPACE }}
+        contentContainerStyle={{ paddingBottom: bottomSpace }}
         alwaysBounceVertical={false}
         showsVerticalScrollIndicator={false}
         directionalLockEnabled
@@ -286,7 +289,8 @@ export default function CalendarScreen() {
         }}
       >
       <GestureDetector gesture={pan}>
-      <View style={styles.calWrap} collapsable={false}>
+      {/* 5주인 달도 아래 빈 곳까지 넘길 수 있게 화면 높이를 채운다 */}
+      <View style={[styles.calWrap, { minHeight: calHeight - bottomSpace }]} collapsable={false}>
         {/* 월 + 캘린더 전환 */}
         <View style={styles.header}>
           <TouchableOpacity
@@ -381,7 +385,7 @@ export default function CalendarScreen() {
       <PersonalDaySheet
         visible={daySheet.visible}
         date={daySheet.date || today}
-        events={events.filter(e => e.event_date === daySheet.date)}
+        events={events.filter(e => coversDay(e, daySheet.date))}
         colors={colors[tab]}
         readOnly={tab === 'partner'}
         onClose={closeDaySheet}

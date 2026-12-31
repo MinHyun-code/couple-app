@@ -12,9 +12,8 @@ import { Ionicons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useRouter, useFocusEffect } from 'expo-router'
 import { format } from 'date-fns'
-import { ko } from 'date-fns/locale'
 import { calendarApi } from '../lib/api'
-import { parseDay } from '../lib/calendarTab'
+import { eventDateLabel } from '../lib/eventDates'
 import { useCoupleStore, useThemeStore } from '../store'
 import { REGIONS, REGION_VIEWBOX, REGION_VIEWBOX_SIZE, getRegionBBox, findRegionAtPoint, warmUpRegionRings, type Region } from '../data/regions'
 import BottomSheet from '../components/BottomSheet'
@@ -485,7 +484,7 @@ export default function MapScreen() {
                   {photo && <Image source={{ uri: photo }} style={styles.eventPhoto} contentFit="cover" cachePolicy="memory-disk" />}
                   <View style={styles.flex1}>
                     <Text style={styles.eventTitle} numberOfLines={1}>{item.title}</Text>
-                    <Text style={styles.eventDate}>{format(parseDay(item.event_date), 'yyyy년 M월 d일 (E)', { locale: ko })}</Text>
+                    <Text style={styles.eventDate}>{eventDateLabel(item)}</Text>
                   </View>
                   <Ionicons name="chevron-forward" size={18} color={COLORS.faint} />
                 </TouchableOpacity>

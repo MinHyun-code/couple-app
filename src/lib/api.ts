@@ -226,12 +226,12 @@ function mergeMonth({ year, month }: { year: number; month: number }, data: Cale
       const parts = e.event_date.split('-')
       return parseInt(parts[0]) !== year && parseInt(parts[1]) === month
     })
-    .map(e => {
+    .map((e): CalendarEvent | null => {
       const remapped = `${year}${e.event_date.slice(4)}`
       const d = new Date(remapped)
       if (isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== remapped) return null
       if (existingDates.has(dayKey(remapped, e.owner_id))) return null
-      return { ...e, event_date: remapped }
+      return { ...e, event_date: remapped, end_date: null }
     })
     .filter((e): e is CalendarEvent => e !== null)
 
@@ -240,22 +240,39 @@ function mergeMonth({ year, month }: { year: number; month: number }, data: Cale
     .sort((a, b) => a.event_date.localeCompare(b.event_date))
 }
 
+// 앞에서 시작해 from 날짜 이후까지 이어지는 여러 날 일정.
+// 013 마이그레이션을 실행하기 전에는 end_date 컬럼이 없으니 빈 목록으로 본다
+async function throughDate(query: PromiseLike<{ data: any; error: any }>): Promise<CalendarEvent[]> {
+  const { data, error } = await query
+  if (!error) return data
+  if (error.code === '42703') return []
+  throw error
+}
+
+// 저장할 때 아직 없는 컬럼 때문에 실패하면 무엇을 실행해야 하는지 알려준다
+const saveError = (error: { message: string }) => {
+  if (/end_date/.test(error.message)) return new Error('여러 날 일정을 쓰려면 Supabase에서 013_event_end_date.sql을 먼저 실행해주세요.')
+  if (/owner_id/.test(error.message)) return new Error('개인 캘린더를 쓰려면 Supabase에서 012_calendar_owner.sql을 먼저 실행해주세요.')
+  return error
+}
+
 export const calendarApi = {
   // 월별 일정 조회
   getByMonth: async (coupleId: string, year: number, month: number): Promise<CalendarEvent[]> => {
     const prefix = `${year}-${String(month).padStart(2, '0')}`
     const query = () => supabase.from('calendar_events').select('*, media:event_media(*)').eq('couple_id', coupleId)
     // 매년 반복 기념일은 전체를 받아서 앱에서 월을 고른다 (LIKE는 date 타입에 불안정)
-    const [inMonth, recurring] = await Promise.all([
+    const [inMonth, recurring, through] = await Promise.all([
       query()
         .gte('event_date', `${prefix}-01`)
         .lte('event_date', `${prefix}-${new Date(year, month, 0).getDate()}`)
         .order('event_date', { ascending: true }),
       query().eq('is_recurring', true),
+      throughDate(query().lt('event_date', `${prefix}-01`).gte('end_date', `${prefix}-01`)),
     ])
     if (inMonth.error) throw inMonth.error
     if (recurring.error) throw recurring.error
-    return mergeMonth({ year, month }, inMonth.data as CalendarEvent[], recurring.data as CalendarEvent[])
+    return mergeMonth({ year, month }, [...through, ...(inMonth.data as CalendarEvent[])], recurring.data as CalendarEvent[])
   },
 
   // 특정 날짜의 일정 (매년 반복 기념일 포함), 최근에 등록한 순
@@ -264,14 +281,15 @@ export const calendarApi = {
       .from('calendar_events')
       .select('*, media:event_media(*), date_idea:date_ideas(*)')
       .eq('couple_id', coupleId)
-    const [sameDay, recurring] = await Promise.all([
+    const [sameDay, recurring, through] = await Promise.all([
       query().eq('event_date', date),
       query().eq('is_recurring', true).neq('event_date', date),
+      throughDate(query().lt('event_date', date).gte('end_date', date)),
     ])
     if (sameDay.error) throw sameDay.error
     if (recurring.error) throw recurring.error
-    const yearly = (recurring.data as CalendarEvent[]).filter(e => e.event_date.slice(5) === date.slice(5))
-    return [...(sameDay.data as CalendarEvent[]), ...yearly]
+    const yearly = (recurring.data as CalendarEvent[]).filter(e => e.event_date.slice(5) === date.slice(5) && !through.some(t => t.id === e.id))
+    return [...(sameDay.data as CalendarEvent[]), ...through, ...yearly]
       .map(sortEventMedia)
       .sort((a, b) => b.created_at.localeCompare(a.created_at))
   },
@@ -334,13 +352,7 @@ export const calendarApi = {
       .insert(event)
       .select()
       .single()
-    if (error) {
-      // 012 마이그레이션을 실행하기 전에는 개인 일정을 저장할 곳이 없다
-      if (event.owner_id && /owner_id/.test(error.message)) {
-        throw new Error('개인 캘린더를 쓰려면 Supabase에서 012_calendar_owner.sql을 먼저 실행해주세요.')
-      }
-      throw error
-    }
+    if (error) throw saveError(error)
     return data
   },
 
@@ -352,7 +364,7 @@ export const calendarApi = {
       .eq('id', eventId)
       .select()
       .single()
-    if (error) throw error
+    if (error) throw saveError(error)
     return data
   },
 

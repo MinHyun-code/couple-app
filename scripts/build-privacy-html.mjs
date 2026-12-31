@@ -7,7 +7,7 @@ const html = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>우리의 날 개인정보처리방침</title>
+<title>오리로그 개인정보처리방침</title>
 <!-- 이 파일은 scripts/build-privacy-html.mjs가 src/lib/privacyPolicy.ts로 만든다. 직접 고치지 말 것 -->
 <style>
   body { font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; max-width: 720px; margin: 0 auto; padding: 32px 20px 64px; color: #333; line-height: 1.7; }
@@ -18,7 +18,7 @@ const html = `<!doctype html>
 </style>
 </head>
 <body>
-  <h1>우리의 날 개인정보처리방침</h1>
+  <h1>오리로그 개인정보처리방침</h1>
   <p>${esc(PRIVACY_INTRO)}</p>
 ${body}
   <p><a href="mailto:${PRIVACY_CONTACT_EMAIL}">문의 메일 보내기</a></p>

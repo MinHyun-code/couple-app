@@ -15,8 +15,8 @@ import * as ImageManipulator from 'expo-image-manipulator'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons'
 import { format } from 'date-fns'
-import { ko } from 'date-fns/locale'
 import { calendarApi, mediaApi, dateApi } from '../../src/lib/api'
+import { eventDateLabel, lastDay } from '../../src/lib/eventDates'
 import { sendPushNotification } from '../../src/lib/notifications'
 import { useAuthStore, useCoupleStore, useThemeStore } from '../../src/store'
 import { FONT_HEADING, THEMES } from '../../src/theme'
@@ -53,6 +53,7 @@ export default function EventDetailScreen() {
   const [ideaPickerVisible, setIdeaPickerVisible] = useState(false)
   const [allIdeas, setAllIdeas] = useState<DateIdea[]>([])
   const [eventDate, setEventDate] = useState(date ?? format(new Date(), 'yyyy-MM-dd'))
+  const [endDate, setEndDate] = useState(eventDate)
   const [datePickerVisible, setDatePickerVisible] = useState(false)
   const [newPhotos, setNewPhotos] = useState<string[]>([])
   const [regionCode, setRegionCode] = useState<string | null>(null)
@@ -65,6 +66,7 @@ export default function EventDetailScreen() {
       setEvent(data)
       setForm({ title: data.title, description: data.description ?? '', category: data.category, isRecurring: data.is_recurring ?? false, icon: data.icon ?? '' })
       setEventDate(data.event_date)
+      setEndDate(lastDay(data))
       setRegionCode(data.region_code ?? null)
       const imageUrls = (data.media ?? []).filter(m => m.media_type === 'image').map(m => m.url)
       if (imageUrls.length > 0) Image.prefetch(imageUrls)
@@ -120,6 +122,10 @@ export default function EventDetailScreen() {
     paddingBottom: Platform.OS === 'ios' ? Math.max(keyboard.height.value, safeBottom) : safeBottom,
   }))
 
+  // 여러 날 일정은 개인 캘린더에서만. 우리 일정과 기념일은 하루짜리
+  const singleDay = !(isPersonal || event?.owner_id) || form.category === 'anniversary' || form.isRecurring
+  const end_date = !singleDay && endDate > eventDate ? endDate : null
+
   const handleSave = async () => {
     if (!form.title.trim()) return
     setSaving(true)
@@ -132,6 +138,7 @@ export default function EventDetailScreen() {
           title: form.title,
           description: form.description || null,
           event_date: eventDate,
+          ...(end_date ? { end_date } : {}),
           category: form.category,
           is_completed: false,
           is_recurring: form.isRecurring,
@@ -160,6 +167,7 @@ export default function EventDetailScreen() {
           title: form.title,
           description: form.description,
           event_date: eventDate,
+          ...(end_date || event.end_date ? { end_date } : {}),
           category: form.category,
           is_recurring: form.isRecurring,
           icon: form.icon || null,
@@ -337,7 +345,7 @@ export default function EventDetailScreen() {
               </TouchableOpacity>
             </View>
             <TouchableOpacity style={styles.editDateBtn} onPress={() => setDatePickerVisible(true)} hitSlop={8} activeOpacity={0.6} accessibilityLabel="날짜 변경">
-              <Text style={styles.viewHeaderDate} numberOfLines={1}>{format(new Date(eventDate), 'yyyy년 M월 d일 (E)', { locale: ko })}</Text>
+              <Text style={styles.viewHeaderDate} numberOfLines={1}>{eventDateLabel({ event_date: eventDate, end_date })}</Text>
               <Ionicons name="chevron-down" size={16} color="#999" />
             </TouchableOpacity>
             <View style={[styles.editHeaderSide, styles.editHeaderRight]}>
@@ -449,7 +457,7 @@ export default function EventDetailScreen() {
             <TouchableOpacity onPress={() => router.back()} style={styles.editBackBtn} hitSlop={8}>
               <Ionicons name="chevron-back" size={28} color="#222" />
             </TouchableOpacity>
-            <Text style={styles.viewHeaderDate}>{format(new Date(event!.event_date), 'yyyy년 M월 d일 (E)', { locale: ko })}</Text>
+            <Text style={styles.viewHeaderDate}>{eventDateLabel(event!)}</Text>
             <View style={styles.viewHeaderSpacer} />
           </View>
 
@@ -473,7 +481,6 @@ export default function EventDetailScreen() {
         onClose={() => setIdeaPickerVisible(false)}
         onSelect={idea => {
           setLinkedIdea(idea)
-          setForm(f => ({ ...f, title: idea.title }))
           setIdeaPickerVisible(false)
         }}
       />
@@ -481,9 +488,12 @@ export default function EventDetailScreen() {
       <DatePickerModal
         visible={datePickerVisible}
         value={eventDate}
+        end={end_date ?? eventDate}
         primary={primary}
         onClose={() => setDatePickerVisible(false)}
-        onSelect={d => { setEventDate(d); setDatePickerVisible(false) }}
+        {...(singleDay
+          ? { onSelect: (d: string) => { setEventDate(d); setEndDate(d); setDatePickerVisible(false) } }
+          : { onSelectRange: (start: string, end: string) => { setEventDate(start); setEndDate(end); setDatePickerVisible(false) } })}
       />
 
       <RegionPickerModal

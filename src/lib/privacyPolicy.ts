@@ -9,7 +9,7 @@ export const PRIVACY_CONTACT_EMAIL = 'riven3069@naver.com'
 export const PRIVACY_EFFECTIVE_DATE = '2026년 12월 28일'
 
 export const PRIVACY_INTRO =
-  '‘우리의 날’(이하 “앱”)은 이용자의 개인정보를 소중히 여기며, 「개인정보 보호법」 등 관련 법령을 지킵니다. ' +
+  '‘오리로그’(이하 “앱”)은 이용자의 개인정보를 소중히 여기며, 「개인정보 보호법」 등 관련 법령을 지킵니다. ' +
   '이 방침은 앱이 어떤 정보를 왜 수집하고, 어떻게 보관·삭제하는지 알려드립니다.'
 
 export const PRIVACY_SECTIONS: { title: string; body: string[] }[] = [

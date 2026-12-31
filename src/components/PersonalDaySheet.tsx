@@ -8,6 +8,7 @@ import ToolChip from './ToolChip'
 import { DatePickerModal } from './EventPickers'
 import { calendarApi } from '../lib/api'
 import { parseDay } from '../lib/calendarTab'
+import { coversDay, lastDay, shortRange } from '../lib/eventDates'
 import { useAuthStore, useCoupleStore } from '../store'
 import { COLORS, FONTS, type TabColors } from '../theme'
 import type { CalendarEvent } from '../types'
@@ -72,10 +73,12 @@ function DayContent({ date, events, colors, readOnly, onClose, onChanged, onOpen
         dirtyRef={dirtyRef}
         busyRef={busyRef}
         onBack={back ? () => confirmDiscard(dirtyRef.current, () => setMode(back)) : undefined}
-        onDone={(savedDate, text) => {
-          onChanged(savedDate)
+        onDone={saved => {
+          // 매년 반복 일정은 날짜를 바꿀 수 없으니 늘 보고 있던 날 그대로다
+          const here = !!event && (event.is_recurring || coversDay(saved, date))
+          onChanged(here ? date : saved.event_date)
           // 고친 뒤에는 바뀐 내용을 보여준다. 새로 적었거나 다른 날로 옮겼으면 닫는다
-          if (event && savedDate === date) setMode({ name: 'view', event: { ...event, ...text } })
+          if (event && here) setMode({ name: 'view', event: { ...event, ...saved } })
           else onClose()
         }}
       />
@@ -184,6 +187,7 @@ function Viewer({ event, label, colors, readOnly, busyRef, onBack, onEdit, onDel
         )}
       </View>
       <ScrollView style={styles.scroll} contentContainerStyle={styles.viewBody} bounces={false}>
+        {lastDay(event) > event.event_date && <Text style={[styles.viewRange, { color: colors.deep }]}>{shortRange(event.event_date, lastDay(event))}</Text>}
         <Text style={styles.viewTitle} selectable>{event.title}</Text>
         {!!event.description && <Text style={styles.viewMemo} selectable>{event.description}</Text>}
       </ScrollView>
@@ -203,39 +207,46 @@ function Editor({ event, initialDate, colors, dirtyRef, busyRef, onBack, onDone 
   dirtyRef: React.RefObject<boolean>
   busyRef: React.RefObject<boolean>
   onBack?: () => void
-  onDone: (date: string, text: { title: string; description: string | null }) => void
+  onDone: (saved: Pick<CalendarEvent, 'title' | 'description' | 'event_date' | 'end_date'>) => void
 }) {
   const user = useAuthStore(s => s.user)
   const couple = useCoupleStore(s => s.couple)
   const [title, setTitle] = useState(event?.title ?? '')
   const [memo, setMemo] = useState(event?.description ?? '')
-  const [date, setDate] = useState(initialDate)
+  // 여러 날 일정은 중간 날짜에서 열어도 원래 시작일·종료일을 보여준다
+  const before = event ? { start: event.event_date, end: lastDay(event) } : { start: initialDate, end: initialDate }
+  const [dates, setDates] = useState(before)
+  const datesChanged = dates.start !== before.start || dates.end !== before.end
   const [pickingDate, setPickingDate] = useState(false)
   const [saving, setSaving] = useState(false)
 
-  const dirty = title !== (event?.title ?? '') || memo !== (event?.description ?? '') || date !== initialDate
+  const dirty = title !== (event?.title ?? '') || memo !== (event?.description ?? '') || datesChanged
   // 새로 적을 때 날짜만 바꾼 것은 버려도 묻지 않는다
   dirtyRef.current = event ? dirty : !!(title.trim() || memo.trim())
 
   const save = async () => {
     if (!title.trim() || !couple || !user || busyRef.current) return
     const text = { title: title.trim(), description: memo.trim() || null }
+    const end_date = dates.end > dates.start ? dates.end : null
     busyRef.current = true
     setSaving(true)
     try {
       if (event) {
         // 매년 반복 일정은 보고 있는 해의 날짜로 바뀌어 보이므로, 날짜는 직접 바꿨을 때만 저장한다
-        await calendarApi.update(event.id, { ...text, ...(date !== initialDate ? { event_date: date } : {}) })
+        await calendarApi.update(event.id, {
+          ...text,
+          ...(datesChanged ? { event_date: dates.start, ...(end_date || event.end_date ? { end_date } : {}) } : {}),
+        })
       } else {
         // 개인 일정은 상대에게 알리지 않는다
         await calendarApi.create({
           couple_id: couple.id, created_by: user.id, owner_id: user.id, ...text,
-          event_date: date, category: 'date', is_completed: false, is_recurring: false,
+          event_date: dates.start, ...(end_date ? { end_date } : {}), category: 'date', is_completed: false, is_recurring: false,
           icon: null, date_idea_id: null, region_code: null,
         })
       }
       Keyboard.dismiss()
-      onDone(date, text)
+      onDone({ ...text, event_date: dates.start, end_date })
     } catch (e: any) {
       Alert.alert('저장하지 못했어요', e.message)
       setSaving(false)
@@ -280,7 +291,7 @@ function Editor({ event, initialDate, colors, dirtyRef, busyRef, onBack, onDone 
       <View style={styles.tools}>
         {!event?.is_recurring && (
           <ToolChip
-            icon="calendar-outline" label={format(parseDay(date), 'M월 d일 (E)', { locale: ko })}
+            icon="calendar-outline" label={dates.end > dates.start ? shortRange(dates.start, dates.end) : format(parseDay(dates.start), 'M월 d일 (E)', { locale: ko })}
             active soft={colors.soft} deep={colors.deep}
             onPress={() => { Keyboard.dismiss(); setPickingDate(true) }}
           />
@@ -288,9 +299,9 @@ function Editor({ event, initialDate, colors, dirtyRef, busyRef, onBack, onDone 
       </View>
 
       <DatePickerModal
-        visible={pickingDate} value={date} primary={colors.color}
+        visible={pickingDate} value={dates.start} end={dates.end} primary={colors.deep}
         onClose={() => setPickingDate(false)}
-        onSelect={d => { setDate(d); setPickingDate(false) }}
+        onSelectRange={(start, end) => { setDates({ start, end }); setPickingDate(false) }}
       />
     </>
   )
@@ -327,6 +338,7 @@ const styles = StyleSheet.create({
   viewActions: { flexDirection: 'row', marginRight: -10 },
   textAction: { minWidth: 48, height: 44, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center' },
   viewBody: { minHeight: 120, paddingBottom: 8 },
+  viewRange: { fontFamily: FONTS.semi, fontSize: 14, marginBottom: 4 },
   viewTitle: { fontFamily: FONTS.bold, fontSize: 21, lineHeight: 29, color: COLORS.ink },
   viewMemo: { fontFamily: FONTS.medium, fontSize: 16, lineHeight: 25, color: COLORS.body, marginTop: 8 },
   editText: { fontFamily: FONTS.bold, fontSize: 15 },

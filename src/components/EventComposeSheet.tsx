@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, Alert, Dimensions, Keyboard } from 'react-native'
 import { format } from 'date-fns'
+import { shortRange } from '../lib/eventDates'
 import BottomSheet, { SheetHeader } from './BottomSheet'
 import ToolChip from './ToolChip'
 import SortablePhotoGrid from './SortablePhotoGrid'
 import { DatePickerModal, IdeaPickerModal, RegionPickerModal } from './EventPickers'
 import { calendarApi, dateApi, mediaApi } from '../lib/api'
-import { parseDay } from '../lib/calendarTab'
 import { sendPushNotification } from '../lib/notifications'
 import { pickPhotos } from '../lib/photos'
 import { getRegionByCode } from '../data/regions'
@@ -34,6 +34,7 @@ export default function EventComposeSheet({ visible, owner, onClose, onSaved }: 
   const [title, setTitle] = useState('')
   const [memo, setMemo] = useState('')
   const [date, setDate] = useState(todayStr)
+  const [endDate, setEndDate] = useState(date)
   const [photos, setPhotos] = useState<string[]>([])
   const [idea, setIdea] = useState<DateIdea | null>(null)
   const [regionCode, setRegionCode] = useState<string | null>(null)
@@ -50,10 +51,13 @@ export default function EventComposeSheet({ visible, owner, onClose, onSaved }: 
   // 개인 일정은 제목·내용·날짜만 적는다. 기념일·사진·지역·버킷리스트는 "우리" 일정에만
   const isUs = owner === 'us'
   const isAnniversary = isUs && anniversaryPicked
+  const lastDate = isUs ? date : endDate // 여러 날 일정은 개인 캘린더에서만
   const canLinkIdea = isUs && !isAnniversary
 
+  const setDates = (start: string, end: string) => { setDate(start); setEndDate(end) }
+
   const reset = () => {
-    setIsAnniversary(false); setTitle(''); setMemo(''); setDate(todayStr()); setPhotos([])
+    setIsAnniversary(false); setTitle(''); setMemo(''); setDates(todayStr(), todayStr()); setPhotos([])
     setIdea(null); setRegionCode(null); setIsRecurring(false)
   }
 
@@ -63,7 +67,7 @@ export default function EventComposeSheet({ visible, owner, onClose, onSaved }: 
   useEffect(() => {
     if (!visible) { setPicker(null); return }
     // 적던 내용이 없으면 날짜를 오늘로 다시 맞춘다 (앱을 켜둔 채 날이 바뀐 경우)
-    if (!title && !memo && photos.length === 0) setDate(todayStr())
+    if (!title && !memo && photos.length === 0) setDates(todayStr(), todayStr())
     if (couple) dateApi.getAll(couple.id).then(list => setIdeas(list.filter(i => i.status !== 'completed'))).catch(() => {})
   }, [visible])
 
@@ -91,6 +95,7 @@ export default function EventComposeSheet({ visible, owner, onClose, onSaved }: 
         title: title.trim(),
         description: memo.trim() || null,
         event_date: date,
+        ...(lastDate > date ? { end_date: lastDate } : {}),
         category: isAnniversary ? 'anniversary' : 'date',
         is_completed: false,
         is_recurring: isAnniversary && isRecurring,
@@ -120,9 +125,7 @@ export default function EventComposeSheet({ visible, owner, onClose, onSaved }: 
     }
   }
 
-  const day = parseDay(date)
-  const dateLabel = date === todayStr() ? '오늘'
-    : format(day, day.getFullYear() === new Date().getFullYear() ? 'M월 d일' : 'yyyy년 M월 d일')
+  const dateLabel = date === todayStr() && lastDate === date ? '오늘' : shortRange(date, lastDate)
 
   return (
     <BottomSheet visible={visible} withKeyboard onClose={onClose}>
@@ -204,9 +207,11 @@ export default function EventComposeSheet({ visible, owner, onClose, onSaved }: 
       </ScrollView>
 
       <DatePickerModal
-        visible={picker === 'date'} value={date} primary={color}
+        visible={picker === 'date'} value={date} end={lastDate} primary={deep}
         onClose={() => setPicker(null)}
-        onSelect={d => { setDate(d); setPicker(null) }}
+        {...(isUs
+          ? { onSelect: (d: string) => { setDates(d, d); setPicker(null) } }
+          : { onSelectRange: (start: string, end: string) => { setDates(start, end); setPicker(null) } })}
       />
       <RegionPickerModal
         visible={picker === 'region'} value={regionCode} primary={color}
@@ -216,7 +221,7 @@ export default function EventComposeSheet({ visible, owner, onClose, onSaved }: 
       <IdeaPickerModal
         visible={picker === 'idea'} ideas={ideas}
         onClose={() => setPicker(null)}
-        onSelect={picked => { setIdea(picked); setTitle(picked.title); setPicker(null) }}
+        onSelect={picked => { setIdea(picked); setPicker(null) }}
       />
     </BottomSheet>
   )
